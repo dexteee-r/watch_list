@@ -77,15 +77,25 @@ export default function ShowDetail() {
 
   const tracked = localShow !== null
 
+  // Reporte à l'écran des épisodes que l'API vient d'enregistrer. On part de l'état
+  // courant (`prev`) et non du `watchedSet` lu au moment du clic : plusieurs actions
+  // peuvent être en cours en même temps, et chacune effacerait sinon les autres.
+  function applyWatched(keys, watched) {
+    setWatchedSet((prev) => {
+      const next = new Set(prev)
+      for (const key of keys) {
+        if (watched) next.add(key)
+        else next.delete(key)
+      }
+      return next
+    })
+  }
+
   async function handleToggle(season, number, watched) {
     if (!tracked) return
-    const key = `${season}-${number}`
     if (watched) await unmarkWatched(id, season, number)
     else await markWatched(id, season, number)
-    const next = new Set(watchedSet)
-    if (watched) next.delete(key)
-    else next.add(key)
-    setWatchedSet(next)
+    applyWatched([`${season}-${number}`], !watched)
     // Re-sync statut + dates (le backend pose started_at au 1er épisode et passe
     // en « Terminé » + finished_at quand tout est vu).
     const fresh = await getShow(id)
@@ -98,17 +108,15 @@ export default function ShowDetail() {
     if (!tracked) return
     const targets = eps.filter((e) => watchedSet.has(`${season}-${e.number}`) !== markAll)
     if (targets.length === 0) return
-    const next = new Set(watchedSet)
+    const done = []
     try {
       for (const ep of targets) {
         if (markAll) await markWatched(id, season, ep.number)
         else await unmarkWatched(id, season, ep.number)
-        const key = `${season}-${ep.number}`
-        if (markAll) next.add(key)
-        else next.delete(key)
+        done.push(`${season}-${ep.number}`)
       }
     } finally {
-      setWatchedSet(new Set(next))
+      applyWatched(done, markAll)
       const fresh = await getShow(id)
       if (fresh) setLocalShow(fresh)
     }
