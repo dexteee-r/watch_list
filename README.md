@@ -96,6 +96,30 @@ L'application est alors servie sur **http://localhost** (nginx). En production, 
   `/etc/systemd/system/`, puis `systemctl daemon-reload` et
   `systemctl enable --now watchlist-autodeploy.timer`.
 
+## Sauvegardes
+
+`deploy/watchlist-backup.sh` fait un `pg_dump` quotidien (13 h, rattrapé au démarrage si
+le serveur était éteint) dans `/var/backups/watchlist`. Chaque dump est relu en entier
+avant d'être accepté ; les 14 derniers sont gardés. Ces fichiers contiennent les e-mails
+et les hachages de mots de passe : ne pas les partager. Ils sont sur le même disque que
+la base : ils protègent d'une erreur ou d'une corruption, pas d'une panne du disque.
+
+```bash
+# Installation (root, depuis /opt/watchlist)
+install -m 755 deploy/watchlist-backup.sh /usr/local/bin/
+install -m 644 deploy/watchlist-backup.service deploy/watchlist-backup.timer /etc/systemd/system/
+systemctl daemon-reload && systemctl enable --now watchlist-backup.timer
+systemctl start watchlist-backup.service       # première sauvegarde
+
+watchlist-backup.sh status                     # dumps présents
+watchlist-backup.sh test-restore               # restaure dans un conteneur jetable
+
+# Restaurer pour de vrai (REMPLACE les données actuelles)
+docker stop watchlist-api
+docker exec -i watchlist-db sh -c 'pg_restore --clean --if-exists --single-transaction \
+  -U "$POSTGRES_USER" -d "$POSTGRES_DB"' < /var/backups/watchlist/<fichier>.dump
+docker start watchlist-api
+```
 ## Structure
 
 ```

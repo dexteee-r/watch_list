@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Watchlist database backup
+
+[Timer]
+# Before the host's weekly container backup (Sunday 14:00), which then includes it.
+OnCalendar=*-*-* 13:00:00
+# Catch up at boot if the host was off.
+Persistent=true
+
+[Install]
+WantedBy=timers.target
