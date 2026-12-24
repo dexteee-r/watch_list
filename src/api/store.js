@@ -94,6 +94,16 @@ export function deleteRating(tvmazeId, season) {
   return request(`/shows/${tvmazeId}/ratings/${season}`, { method: 'DELETE' })
 }
 
+// --- Catalogue (Découvrir) ---
+// `query` : filtres + tri, sous forme de chaîne d'URL. Renvoie { total, items }.
+export function getCatalog(query, offset = 0) {
+  return request(`/catalog?${query}&offset=${offset}`)
+}
+
+export function getCatalogFacets() {
+  return request('/catalog/facets')
+}
+
 // Confort de dev : accès aux fonctions depuis la console.
 if (import.meta.env.DEV) {
   window.tracker = {

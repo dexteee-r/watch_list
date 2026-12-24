@@ -1,5 +1,5 @@
 """Schémas Pydantic d'entrée/sortie (validation + sérialisation HTTP)."""
-from datetime import datetime
+from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict, EmailStr, field_validator
 
@@ -174,3 +174,26 @@ class RatingUpdate(BaseModel):
         if not 1 <= v <= 10:
             raise ValueError("La note doit être comprise entre 1 et 10.")
         return v
+
+
+# --- Catalogue (Découvrir) ---
+class CatalogItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    tvmaze_id: int
+    name: str
+    poster_url: str
+    premiered: date | None
+
+
+class CatalogPage(BaseModel):
+    total: int
+    items: list[CatalogItem]
+
+
+class CatalogFacets(BaseModel):
+    genres: list[str]
+    types: list[str]
+    languages: list[str]
+    statuses: list[str]
+    years: list[int]

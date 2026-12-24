@@ -123,6 +123,14 @@ button:disabled {
     animation: wipe var(--ample) var(--ease-travel) both;
   }
 
+  /* Bobine : une affiche pousse l'autre vers le haut, comme un générique qui défile. */
+  .reel-in {
+    animation: reel-in 1100ms var(--ease-travel) both;
+  }
+  .reel-out {
+    animation: reel-out 1100ms var(--ease-travel) both;
+  }
+
   /* Une ligne de titre qui se lève, comme un carton de générique. */
   .rise-line {
     display: block;
@@ -164,6 +172,17 @@ button:disabled {
   }
   .episode[aria-pressed="true"] > span {
     color: var(--color-ground);
+  }
+}
+
+@keyframes reel-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+@keyframes reel-out {
+  to {
+    transform: translateY(-100%);
   }
 }
 

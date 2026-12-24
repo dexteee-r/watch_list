@@ -141,4 +141,7 @@ docker start watchlist-api
 ## Remarques
 
 - Les métadonnées TVmaze (titres d'épisodes, résumés) sont principalement en **anglais**.
+- **Découvrir** lit une copie de l'index TVmaze (table `catalog_shows`, ~83 000 séries, ~20 Mo),
+  que l'API remplit au premier démarrage (5 à 6 minutes) puis rafraîchit chaque jour. La table
+  peut être vidée sans rien perdre.
 - L'isolation des données repose sur un filtrage `WHERE user_id` au niveau de l'API.

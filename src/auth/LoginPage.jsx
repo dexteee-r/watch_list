@@ -1,16 +1,10 @@
 import { useState } from 'react'
+import PosterReel from '../components/PosterReel.jsx'
 import Notice from '../components/Notice.jsx'
 import { useAuth } from './context.js'
 
-// Affiches de l'écran d'accueil, une au hasard à chaque ouverture.
-const POSTERS = ['211/528026', '548/1371406', '501/1253519', '504/1262352'].map(
-  (path) => `https://static.tvmaze.com/uploads/images/original_untouched/${path}.jpg`,
-)
-
 export default function LoginPage() {
   const { login } = useAuth()
-  const [poster] = useState(() => POSTERS[Math.floor(Math.random() * POSTERS.length)])
-  const [posterReady, setPosterReady] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState(null)
@@ -93,11 +87,7 @@ export default function LoginPage() {
       </form>
 
       <div className="relative h-[34dvh] overflow-hidden bg-raised md:h-auto">
-        {/* Montée seulement une fois chargée, pour que le volet dévoile une image complète. */}
-        <img src={poster} alt="" className="hidden" onLoad={() => setPosterReady(true)} />
-        {posterReady && (
-          <img src={poster} alt="" className="wipe absolute inset-0 h-full w-full object-cover" />
-        )}
+        <PosterReel />
       </div>
     </main>
   )

@@ -34,6 +34,9 @@
 - **Suivi d'une série par un utilisateur** : statut (à voir / en cours / terminé / abandonné), date d'ajout.
 - **Épisode vu par un utilisateur** : horodaté.
 
+- **Index TVmaze** (`catalog_shows`) : copie de toutes les séries, pour Découvrir. Sans lien
+  avec `shows` (séries suivies), rechargeable à tout moment.
+
 ### Usages futurs probables (anticipés, non implémentés maintenant)
 | Usage envisagé | Impact schéma | Coût d'ajout plus tard |
 | --- | --- | --- |

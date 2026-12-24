@@ -3,11 +3,13 @@
 C'est ici que le serveur devient la source autoritaire des métadonnées : à l'ajout
 d'une série, on récupère détails + épisodes depuis TVmaze et on les stocke.
 """
-from datetime import date
+import asyncio
+from datetime import date, datetime
 
 import httpx
 
 _BASE = "https://api.tvmaze.com"
+INDEX_PAGE_SIZE = 250  # la page N de l'index contient les ids N×250 à N×250+249
 
 
 def _parse_date(value: str | None) -> date | None:
@@ -63,3 +65,38 @@ def build_show_payload(details: dict, total_seasons: int, total_episodes: int) -
         "total_episodes": total_episodes,
         "summary": details.get("summary"),
     }
+
+
+async def fetch_index_page(page: int) -> list[dict] | None:
+    """Une page de l'index des séries, ou None après la dernière."""
+    async with httpx.AsyncClient(timeout=30) as client:
+        for _ in range(6):
+            resp = await client.get(f"{_BASE}/shows", params={"page": page})
+            if resp.status_code != httpx.codes.TOO_MANY_REQUESTS:
+                break
+            await asyncio.sleep(10)  # quota : 20 requêtes par 10 s
+    if resp.status_code == httpx.codes.NOT_FOUND:
+        return None
+    resp.raise_for_status()
+    return resp.json()
+
+
+def build_catalog_rows(shows: list[dict], refreshed_at: datetime) -> list[dict]:
+    """Séries de l'index → lignes `catalog_shows`. Sans affiche, rien à montrer : ignorée."""
+    return [
+        {
+            "tvmaze_id": s["id"],
+            "name": s["name"],
+            "poster_url": s["image"]["medium"],
+            "premiered": _parse_date(s.get("premiered")),
+            "genres": s.get("genres") or [],
+            "type": s.get("type"),
+            "language": s.get("language"),
+            "air_status": s.get("status"),
+            "rating": (s.get("rating") or {}).get("average"),
+            "weight": s.get("weight") or 0,
+            "refreshed_at": refreshed_at,
+        }
+        for s in shows
+        if s.get("name") and (s.get("image") or {}).get("medium")
+    ]

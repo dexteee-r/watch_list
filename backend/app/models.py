@@ -12,6 +12,7 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -112,6 +113,25 @@ class Episode(Base):
     )
 
     __table_args__ = (UniqueConstraint("show_id", "season", "number"),)
+
+
+class CatalogShow(Base):
+    """Copie de l'index TVmaze pour Découvrir. Rechargeable à tout moment, sans lien avec
+    `Show` (séries réellement suivies) : on peut vider cette table sans rien perdre."""
+
+    __tablename__ = "catalog_shows"
+
+    tvmaze_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    poster_url: Mapped[str] = mapped_column(Text, nullable=False)
+    premiered: Mapped[date | None] = mapped_column(Date)
+    genres: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, server_default="{}")
+    type: Mapped[str | None] = mapped_column(Text)
+    language: Mapped[str | None] = mapped_column(Text)
+    air_status: Mapped[str | None] = mapped_column(Text)
+    rating: Mapped[float | None] = mapped_column(Float)
+    weight: Mapped[int] = mapped_column(SmallInteger, nullable=False)  # popularité, 0-100
+    refreshed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class UserShow(Base):
