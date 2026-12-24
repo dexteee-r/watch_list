@@ -1,159 +1,244 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { FilmReel } from '@phosphor-icons/react'
-import ShowCard from '../components/ShowCard.jsx'
-import { ShowCardSkeleton } from '../components/Skeleton.jsx'
-import { getShowsWithProgress, removeShow, watchNext, STATUSES } from '../api/store.js'
-import { STATUS_LABELS } from '../labels.js'
-import { staggerContainer } from '../motion.js'
+import Loading from '../components/Loading.jsx'
+import Notice from '../components/Notice.jsx'
+import Poster from '../components/Poster.jsx'
+import ProgressBar from '../components/ProgressBar.jsx'
+import { getShowsWithProgress, watchNext } from '../api/store.js'
+import { STATUS_FILTERS, countLabel, episodeLabel } from '../labels.js'
+import { rise } from '../motion.js'
+import { isPlainClick, useTravel } from '../navigation.js'
+import { useSessionState } from '../session.js'
+
+// Délai avant qu'un titre survolé prenne l'écran : traverser la liste en diagonale pour
+// atteindre un bouton ne doit pas changer de série en route.
+const HOVER_INTENT_MS = 90
 
 export default function WatchList() {
-  const [shows, setShows] = useState([])
-  const [filter, setFilter] = useState('all')
-  const [loading, setLoading] = useState(true)
-
-  const reload = useCallback(async () => {
-    const data = await getShowsWithProgress()
-    setShows(data)
-    setLoading(false)
-  }, [])
+  const [shows, setShows] = useSessionState('list:shows', null)
+  // null = pas encore choisi : « En cours », ou « Toutes » si rien n'est en cours.
+  const [chosenFilter, setChosenFilter] = useSessionState('list:filter', null)
+  const [openId, setOpenId] = useSessionState('list:open', null)
+  // Séries terminées pendant cette visite : elles restent en place jusqu'au prochain
+  // changement de filtre, au lieu de disparaître sous le curseur.
+  const [justDone, setJustDone] = useState(() => new Set())
+  const [error, setError] = useState(null)
 
   useEffect(() => {
     let active = true
-    ;(async () => {
-      const data = await getShowsWithProgress()
-      if (active) {
-        setShows(data)
-        setLoading(false)
-      }
-    })()
+    getShowsWithProgress()
+      .then((data) => active && setShows(data))
+      .catch(() => active && setError('Impossible de charger ta liste. Recharge la page.'))
     return () => {
       active = false
     }
-  }, [])
+  }, [setShows])
 
-  async function handleRemove(id) {
-    await removeShow(id)
-    await reload()
+  const counts = useMemo(() => {
+    const c = { all: shows?.length ?? 0 }
+    for (const s of shows ?? []) c[s.status] = (c[s.status] ?? 0) + 1
+    return c
+  }, [shows])
+
+  const filter = chosenFilter ?? (counts.watching ? 'watching' : 'all')
+  const visible = useMemo(
+    () =>
+      (shows ?? []).filter(
+        (s) => filter === 'all' || s.status === filter || justDone.has(s.tvmaze_id),
+      ),
+    [shows, filter, justDone],
+  )
+  const open = visible.find((s) => s.tvmaze_id === openId) ?? visible[0]
+
+  function changeFilter(next) {
+    setChosenFilter(next)
+    setJustDone(new Set())
   }
 
-  // Évite les requêtes « +1 » concurrentes sur la même série (clics rapides) qui
+  // Évite les requêtes « épisode vu » concurrentes sur la même série (clics rapides) qui
   // liraient le même « prochain non vu » → on attend la fin de la précédente.
   const pendingNext = useRef(new Set())
 
   async function handleWatchNext(id) {
     if (pendingNext.current.has(id)) return
     pendingNext.current.add(id)
-    let res
+    setError(null)
     try {
-      res = await watchNext(id)
+      const res = await watchNext(id)
+      const done = res.watched >= res.total
+      if (done) setJustDone((prev) => new Set(prev).add(id))
+      setShows((prev) =>
+        prev.map((s) =>
+          s.tvmaze_id === id
+            ? {
+                ...s,
+                watched: res.watched,
+                next_season: res.next_season,
+                next_episode: res.next_episode,
+                // Dernier épisode coché : le backend a terminé la série.
+                status: done ? 'completed' : s.status,
+              }
+            : s,
+        ),
+      )
+    } catch {
+      setError('Épisode non enregistré. Réessaie.')
     } finally {
       pendingNext.current.delete(id)
     }
-    setShows((prev) =>
-      prev.map((s) =>
-        s.tvmaze_id === id
-          ? {
-              ...s,
-              watched: res.watched,
-              // Si on vient de cocher le dernier épisode, la série est auto-terminée.
-              status: res.watched >= res.total ? 'completed' : s.status,
-            }
-          : s,
-      ),
+  }
+
+  if (!shows) {
+    return (
+      <div className="gutter py-4">
+        {error ? <Notice>{error}</Notice> : <Loading />}
+      </div>
     )
   }
 
-  const filtered = useMemo(
-    () => (filter === 'all' ? shows : shows.filter((s) => s.status === filter)),
-    [shows, filter],
-  )
-
-  const filters = ['all', ...STATUSES]
+  if (shows.length === 0) {
+    return (
+      <div className="gutter py-8">
+        <h1 className="max-w-[14ch] text-title">Ta liste est vide.</h1>
+        <p className="mt-4 mb-6 text-soft">Ajoute une première série pour suivre tes épisodes.</p>
+        <Link to="/" className="btn">
+          Découvrir des séries
+        </Link>
+      </div>
+    )
+  }
 
   return (
-    <section className="space-y-8">
-      <div>
-        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Ma liste</h1>
-        <p className="mt-1.5 text-zinc-400">Suis l'avancement de tes séries.</p>
+    <div className="grid md:grid-cols-[minmax(0,1fr)_minmax(0,38%)] md:gap-x-[4vw] md:pl-(--gutter)">
+      <h1 className="sr-only">Ma liste</h1>
+
+      <div className="order-2 px-4 md:order-none md:px-0">
+        <div className="flex flex-wrap gap-x-[18px] py-2.5 md:gap-x-6 md:pb-6">
+          {STATUS_FILTERS.map(([key, text]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => changeFilter(key)}
+              aria-pressed={key === filter}
+              className={`min-h-11 underline-offset-8 transition-colors duration-(--quick) hover:text-ink ${
+                key === filter ? 'text-ink underline' : 'text-soft'
+              }`}
+            >
+              {text} <span className="tabular-nums">{counts[key] ?? 0}</span>
+            </button>
+          ))}
+        </div>
+
+        {visible.length === 0 ? (
+          <p className="max-w-[16ch] py-4 text-title">Rien ici pour le moment.</p>
+        ) : (
+          // `key` : changer de filtre rejoue l'entrée en cascade.
+          <ol key={filter} className="pb-16">
+            {visible.map((show, i) => (
+              <ShowTitle
+                key={show.tvmaze_id}
+                show={show}
+                rank={i}
+                open={show === open}
+                onOpen={() => setOpenId(show.tvmaze_id)}
+              />
+            ))}
+          </ol>
+        )}
       </div>
 
-      {/* Status filter */}
-      {shows.length > 0 && (
-        <div className="flex flex-wrap gap-2">
-          {filters.map((f) => {
-            const count =
-              f === 'all' ? shows.length : shows.filter((s) => s.status === f).length
-            const active = filter === f
-            return (
-              <button
-                key={f}
-                type="button"
-                onClick={() => setFilter(f)}
-                className={`rounded-full px-3.5 py-1.5 text-sm font-medium tabular-nums transition active:scale-95 ${
-                  active
-                    ? 'bg-zinc-100 text-zinc-900'
-                    : 'bg-zinc-900/60 text-zinc-400 ring-1 ring-zinc-800 hover:bg-zinc-800 hover:text-zinc-200'
-                }`}
-              >
-                {f === 'all' ? 'Toutes' : STATUS_LABELS[f]}{' '}
-                <span className={active ? 'text-zinc-500' : 'text-zinc-600'}>{count}</span>
-              </button>
-            )
-          })}
-        </div>
-      )}
-
-      {loading ? (
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {Array.from({ length: 8 }).map((_, i) => (
-            <ShowCardSkeleton key={i} />
-          ))}
-        </div>
-      ) : shows.length === 0 ? (
-        <EmptyState />
-      ) : filtered.length === 0 ? (
-        <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 px-6 py-16 text-center">
-          <p className="text-zinc-400">Aucune série avec ce statut.</p>
-        </div>
-      ) : (
-        <motion.div
-          variants={staggerContainer}
-          initial="hidden"
-          animate="visible"
-          className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4"
-        >
-          {filtered.map((show) => (
-            <ShowCard
-              key={show.tvmaze_id}
-              show={show}
-              onRemove={handleRemove}
-              onWatchNext={handleWatchNext}
-            />
-          ))}
-        </motion.div>
-      )}
-    </section>
+      {open && <Screen show={open} error={error} onWatchNext={handleWatchNext} />}
+    </div>
   )
 }
 
-function EmptyState() {
+const previewOf = (show) => ({ name: show.name, poster: show.poster_url })
+
+function ShowTitle({ show, rank, open, onOpen }) {
+  const { openShow } = useTravel()
+  const timer = useRef(null)
+  useEffect(() => () => clearTimeout(timer.current), [])
+
+  // À la souris, le survol a déjà ouvert la série : le clic mène à la fiche. Au doigt, le
+  // premier appui l'ouvre et le second mène à la fiche.
+  function handleClick(e) {
+    if (!isPlainClick(e)) return
+    e.preventDefault()
+    clearTimeout(timer.current)
+    if (open) openShow(show.tvmaze_id, previewOf(show))
+    else onOpen()
+  }
+
   return (
-    <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 px-6 py-16 text-center">
-      <div className="flex h-14 w-14 items-center justify-center rounded-full bg-zinc-900 ring-1 ring-zinc-800">
-        <FilmReel size={28} weight="duotone" className="text-zinc-500" />
-      </div>
-      <h2 className="mt-4 font-medium text-zinc-200">Ta liste est vide</h2>
-      <p className="mt-1 max-w-sm text-sm text-zinc-500">
-        Va sur la page Découvrir pour ajouter des séries à suivre.
-      </p>
+    <motion.li variants={rise} custom={rank} initial="hidden" animate="visible">
       <Link
-        to="/"
-        className="mt-4 inline-flex items-center rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-amber-300 active:scale-95"
+        to={`/show/${show.tvmaze_id}`}
+        state={{ preview: previewOf(show) }}
+        aria-current={open || undefined}
+        onPointerEnter={(e) => {
+          if (e.pointerType === 'mouse') timer.current = setTimeout(onOpen, HOVER_INTENT_MS)
+        }}
+        onPointerLeave={() => clearTimeout(timer.current)}
+        onFocus={(e) => e.target.matches(':focus-visible') && onOpen()}
+        onClick={handleClick}
+        className={`block w-fit max-w-full py-[3px] text-title wrap-break-word transition-[color,translate] duration-(--ample) ease-out ${
+          open ? 'translate-x-[18px] text-ink max-md:pr-[18px]' : 'text-dim'
+        }`}
       >
-        Découvrir des séries
+        {show.name}
       </Link>
-    </div>
+    </motion.li>
+  )
+}
+
+/** L'unique affiche de la page, avec l'épisode à suivre. */
+function Screen({ show, error, onWatchNext }) {
+  const { openShow } = useTravel()
+  const id = show.tvmaze_id
+
+  // On garde l'affiche précédente dessous le temps que le volet la recouvre. `n` donne
+  // une clé neuve à chaque passage, pour que le volet rejoue même en revenant en arrière.
+  const [layers, setLayers] = useState([{ n: 0, show }])
+  const top = layers[layers.length - 1]
+  if (top.show.tvmaze_id !== id) setLayers([top, { n: top.n + 1, show }])
+
+  return (
+    <section
+      aria-label={show.name}
+      className="sticky top-(--bar) z-10 h-[46dvh] min-h-[330px] overflow-hidden bg-ground md:h-[calc(100dvh-var(--bar))] md:min-h-[440px] max-md:[@media(max-height:560px)]:static"
+    >
+      <div data-poster={id} className="absolute inset-0 overflow-hidden bg-ground">
+        {layers.map((layer) => (
+          <div key={layer.n} className={`absolute inset-0 ${layer.n > 0 ? 'wipe' : ''}`}>
+            <Poster
+              src={layer.show.poster_url}
+              alt={layer === top ? `Affiche de ${layer.show.name}` : ''}
+            />
+          </div>
+        ))}
+      </div>
+
+      <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-ground/95 from-45% to-transparent px-4 pt-24 pb-5 md:px-[26px] md:pt-28 md:pb-7">
+        <p className="text-lead">{episodeLabel(show.next_season, show.next_episode)}</p>
+        <p className="tabular-nums">{countLabel(show.watched, show.total_episodes ?? 0)}</p>
+        <ProgressBar value={show.watched} max={show.total_episodes} />
+        <Notice className="mt-3">{error}</Notice>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {show.next_season != null && (
+            <button type="button" className="btn" onClick={() => onWatchNext(id)}>
+              Épisode vu
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => openShow(id, previewOf(show))}
+          >
+            Ouvrir la fiche
+          </button>
+        </div>
+      </div>
+    </section>
   )
 }

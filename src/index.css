@@ -1,7 +1,38 @@
 @import "tailwindcss";
 
+/* Jetons de la direction « Générique ». Règles d'usage : docs/DESIGN.md.
+   Aucune couleur, police ou durée ne s'écrit en dur ailleurs qu'ici et dans motion.js. */
 @theme {
-  --font-sans: "Outfit Variable", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: "Jost Variable", "Century Gothic", ui-sans-serif, system-ui, sans-serif;
+
+  --color-ground: #14100f; /* fond */
+  --color-raised: #221b19; /* panneau posé sur le fond */
+  --color-ink: #f6f1ee; /* texte principal */
+  --color-soft: #b0a49d; /* texte secondaire */
+  --color-dim: #85776f; /* grands titres au repos, jamais du petit texte */
+  --color-line: #3b322f; /* filets */
+  --color-cell: #4a4342; /* épisode non vu */
+  --color-alert: #ff9b8a; /* erreurs */
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-travel: cubic-bezier(0.65, 0, 0.35, 1);
+
+  --text-title: clamp(2rem, 5vw, 4.5rem);
+  --text-title--line-height: 1.08;
+  --text-title--letter-spacing: -0.02em;
+  --text-display: clamp(2.5rem, 8.4vw, 7.75rem);
+  --text-display--line-height: 0.95;
+  --text-display--letter-spacing: -0.035em;
+  --text-lead: clamp(1.4rem, 2.3vw, 2rem);
+  --text-lead--line-height: 1.2;
+}
+
+:root {
+  --quick: 160ms;
+  --base: 320ms;
+  --ample: 620ms;
+  --gutter: max(16px, 3vw);
+  --bar: 68px; /* hauteur de l'en-tête */
 }
 
 html {
@@ -10,14 +41,165 @@ html {
 
 body {
   margin: 0;
-  background-color: #09090b; /* zinc-950 */
-  color: #f4f4f5; /* zinc-100 */
+  background-color: var(--color-ground);
+  color: var(--color-ink);
   font-family: var(--font-sans);
+  font-size: 17px;
+  line-height: 1.5;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
 
-/* Slim, theme-tinted scrollbar */
+button,
+select {
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+
+/* Dans `base` : les champs à filet, qui s'éclairent au focus, peuvent le remplacer. */
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 4px;
+  }
+}
+
+@layer components {
+  .gutter {
+    padding-inline: var(--gutter);
+  }
+
+  .btn {
+    display: inline-flex;
+    min-height: 46px;
+    align-items: center;
+    padding-inline: 20px;
+    background: var(--color-ink);
+    color: var(--color-ground);
+    font-weight: 500;
+    transition: transform var(--quick) var(--ease-out);
+  }
+  .btn:active {
+    transform: scale(0.96);
+  }
+  .btn:disabled {
+    opacity: 0.6;
+  }
+  .btn-ghost {
+    background: transparent;
+    color: var(--color-ink);
+    box-shadow: inset 0 0 0 1px var(--color-ink);
+  }
+
+  .link {
+    min-height: 44px;
+    text-decoration: underline;
+    text-decoration-thickness: 1px;
+    text-underline-offset: 5px;
+  }
+
+  /* Choix écrit dans une phrase : le menu natif, sans son habillage. */
+  .pick {
+    field-sizing: content;
+    max-width: 100%;
+    min-height: 44px;
+    appearance: none;
+    border-bottom: 1px solid var(--color-ink);
+    color: var(--color-ink);
+    text-overflow: ellipsis;
+  }
+  .pick option,
+  .plain-select option {
+    background: var(--color-raised);
+    color: var(--color-ink);
+    font-size: 16px;
+  }
+
+  /* Volet : la nouvelle affiche se dévoile par-dessus l'ancienne. */
+  .wipe {
+    animation: wipe var(--ample) var(--ease-travel) both;
+  }
+
+  /* Une ligne de titre qui se lève, comme un carton de générique. */
+  .rise-line {
+    display: block;
+    overflow: hidden;
+    padding-bottom: 0.14em;
+    margin-bottom: -0.14em;
+  }
+  .rise-line > * {
+    display: block;
+    animation: rise-line 900ms var(--ease-out) both;
+    animation-delay: calc(var(--i, 0) * 110ms);
+  }
+
+  .page {
+    animation: fade var(--base) var(--ease-out);
+  }
+
+  /* Épisode : l'encre monte dans la case. `--i` décale les cases d'une vague. */
+  .episode {
+    position: relative;
+    overflow: hidden;
+    background: var(--color-cell);
+  }
+  .episode::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: var(--color-ink);
+    transform: scaleY(0);
+    transform-origin: bottom;
+    transition: transform var(--base) var(--ease-out);
+    transition-delay: calc(var(--i, 0) * 28ms);
+  }
+  .episode[aria-pressed="true"]::before {
+    transform: none;
+  }
+  .episode > span {
+    position: relative;
+  }
+  .episode[aria-pressed="true"] > span {
+    color: var(--color-ground);
+  }
+}
+
+@keyframes wipe {
+  from {
+    clip-path: inset(100% 0 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes rise-line {
+  from {
+    transform: translateY(110%);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* L'affiche voyage d'une page à l'autre (voir navigation.js). */
+::view-transition-group(poster) {
+  animation-duration: var(--ample);
+  animation-timing-function: var(--ease-out);
+}
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: var(--base);
+}
+/* La transition native remplace le fondu d'entrée de page : pas les deux à la fois. */
+html:active-view-transition .page {
+  animation: none;
+}
+
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
@@ -26,21 +208,19 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #27272a; /* zinc-800 */
-  border-radius: 9999px;
-}
-::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46; /* zinc-700 */
+  background: var(--color-line);
 }
 
-/* Accessibility: honour reduced-motion globally */
+/* Accessibilité : le réglage système « moins de mouvement » coupe les déplacements. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
     scroll-behavior: auto !important;
   }
 }

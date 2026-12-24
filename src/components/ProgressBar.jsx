@@ -1,24 +1,12 @@
-import { motion } from 'framer-motion'
-import { EASE_OUT } from '../motion.js'
-
+/** Filet d'avancement. Décoratif : le compte est toujours écrit en toutes lettres à côté. */
 export default function ProgressBar({ value, max }) {
-  const pct = max > 0 ? Math.round((value / max) * 100) : 0
+  const ratio = max > 0 ? Math.min(value / max, 1) : 0
   return (
-    <div>
-      <div className="flex justify-between text-xs text-zinc-500">
-        <span className="tabular-nums">
-          {value}/{max} ép.
-        </span>
-        <span className="tabular-nums">{pct}%</span>
-      </div>
-      <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-800">
-        <motion.div
-          className="h-full rounded-full bg-amber-400"
-          initial={{ width: 0 }}
-          animate={{ width: `${pct}%` }}
-          transition={{ duration: 0.5, ease: EASE_OUT }}
-        />
-      </div>
+    <div aria-hidden className="mt-3.5 h-0.5 bg-ink/25">
+      <div
+        className="h-full origin-left bg-ink transition-transform duration-(--ample) ease-out"
+        style={{ transform: `scaleX(${ratio})` }}
+      />
     </div>
   )
 }

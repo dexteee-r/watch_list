@@ -125,6 +125,20 @@ async def find_next_unwatched(db: AsyncSession, user_id: int, show_id: int) -> E
     return (await db.execute(stmt)).scalar_one_or_none()
 
 
+async def next_unwatched_by_show(db: AsyncSession, user_id: int) -> dict[int, Episode]:
+    """{show_id: prochain épisode non vu} pour toutes les séries suivies.
+    1 requête (DISTINCT ON) ; une série entièrement vue est absente du résultat."""
+    watched_ids = select(EpisodeWatch.episode_id).where(EpisodeWatch.user_id == user_id)
+    stmt = (
+        select(Episode)
+        .join(UserShow, UserShow.show_id == Episode.show_id)
+        .where(UserShow.user_id == user_id, Episode.id.notin_(watched_ids))
+        .distinct(Episode.show_id)
+        .order_by(Episode.show_id, Episode.season, Episode.number)
+    )
+    return {e.show_id: e for e in (await db.execute(stmt)).scalars()}
+
+
 async def mark_watched(db: AsyncSession, user_id: int, episode_id: int) -> None:
     stmt = (
         insert(EpisodeWatch)

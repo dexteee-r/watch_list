@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_db
 from ..deps import get_current_user
-from ..models import Show, User
+from ..models import Episode, Show, User
 from ..ratelimit import add_show_rate_limit
 from ..repository import catalog, ratings as ratings_repo, tracking
 from ..schemas import (
@@ -30,7 +30,8 @@ router = APIRouter(prefix="/shows", tags=["shows"])
 
 
 def _show_out(
-    show: Show, status_: str, added_at, watched: int = 0, started_at=None, finished_at=None
+    show: Show, status_: str, added_at, watched: int = 0, started_at=None, finished_at=None,
+    next_: Episode | None = None,
 ) -> ShowOut:
     return ShowOut(
         tvmaze_id=show.tvmaze_id,
@@ -43,6 +44,8 @@ def _show_out(
         started_at=started_at,
         finished_at=finished_at,
         watched=watched,
+        next_season=next_.season if next_ else None,
+        next_episode=next_.number if next_ else None,
     )
 
 
@@ -73,8 +76,9 @@ async def list_shows(
     user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
 ) -> list[ShowOut]:
     rows = await tracking.list_with_watched(db, user.id)
+    upcoming = await tracking.next_unwatched_by_show(db, user.id)
     return [
-        _show_out(show, st, at, watched, started, finished)
+        _show_out(show, st, at, watched, started, finished, upcoming.get(show.id))
         for show, st, at, started, finished, watched in rows
     ]
 
@@ -88,7 +92,8 @@ async def get_show(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Série non suivie.")
     show, st, at, started, finished = row
     watched = await tracking.count_watched(db, user.id, show.id)
-    return _show_out(show, st, at, watched, started, finished)
+    next_ = await tracking.find_next_unwatched(db, user.id, show.id)
+    return _show_out(show, st, at, watched, started, finished, next_)
 
 
 @router.post(
@@ -104,17 +109,18 @@ async def add_show(
 ) -> ShowOut:
     show = await _ensure_catalog(db, payload.tvmaze_id)
     existing = await tracking.get_user_show(db, user.id, show.id)
+    next_ = await tracking.find_next_unwatched(db, user.id, show.id)
     if existing is not None:  # idempotent : déjà suivie
         watched = await tracking.count_watched(db, user.id, show.id)
         return _show_out(
             show, existing.status, existing.added_at, watched,
-            existing.started_at, existing.finished_at,
+            existing.started_at, existing.finished_at, next_,
         )
     user_show = await tracking.create_user_show(db, user.id, show.id, payload.status)
     await db.commit()
     return _show_out(
         show, user_show.status, user_show.added_at, 0,
-        user_show.started_at, user_show.finished_at,
+        user_show.started_at, user_show.finished_at, next_,
     )
 
 
@@ -227,11 +233,14 @@ async def watch_next(
         await db.commit()
     watched = await tracking.count_watched(db, user.id, show.id)
     total = await tracking.count_episodes(db, show.id)
+    next_ = await tracking.find_next_unwatched(db, user.id, show.id)
     return QuickWatchOut(
         watched=watched,
         total=total,
         season=episode.season if episode else None,
         episode=episode.number if episode else None,
+        next_season=next_.season if next_ else None,
+        next_episode=next_.number if next_ else None,
     )
 
 

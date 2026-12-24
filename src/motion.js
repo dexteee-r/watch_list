@@ -1,27 +1,21 @@
-// Shared motion tokens — one source of truth so every animation feels coherent.
-// (See motion-design skill: consistent easing/duration across the project.)
-
+// Jetons de mouvement pour framer-motion. Mêmes valeurs que index.css (--quick, --base,
+// --ample) : une seule partition pour tout le site. Règles d'usage : docs/DESIGN.md.
+export const QUICK = 0.16
+export const BASE = 0.32
+export const AMPLE = 0.62
 export const EASE_OUT = [0.16, 1, 0.3, 1]
-export const SPRING = { type: 'spring', stiffness: 300, damping: 26 }
 
-// Page-level cross-fade + small vertical shift.
-export const pageVariants = {
-  initial: { opacity: 0, y: 8 },
-  animate: { opacity: 1, y: 0 },
-  exit: { opacity: 0, y: -8 },
+// Stagger plafonné : au-delà du 10e élément, tout arrive ensemble. Une longue liste
+// ne doit jamais faire attendre.
+const STAGGER = 0.04
+const STAGGER_MAX = 9
+
+// Entrée d'un élément de liste ; `custom` = son rang.
+export const rise = {
+  hidden: { opacity: 0, y: 28 },
+  visible: (i = 0) => ({
+    opacity: 1,
+    y: 0,
+    transition: { duration: AMPLE, ease: EASE_OUT, delay: Math.min(i, STAGGER_MAX) * STAGGER },
+  }),
 }
-export const pageTransition = { duration: 0.25, ease: EASE_OUT }
-
-// List/grid waterfall reveal.
-export const staggerContainer = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.05, delayChildren: 0.04 } },
-}
-
-export const riseItem = {
-  hidden: { opacity: 0, y: 16 },
-  visible: { opacity: 1, y: 0, transition: SPRING },
-}
-
-// Tactile feedback for buttons/cards.
-export const tap = { scale: 0.97 }

@@ -1,148 +1,158 @@
 import { useEffect, useMemo, useState } from 'react'
-import { motion } from 'framer-motion'
-import { FunnelX, CircleNotch } from '@phosphor-icons/react'
-import SearchBar from '../components/SearchBar.jsx'
 import DiscoverCard from '../components/DiscoverCard.jsx'
-import { ShowCardSkeleton } from '../components/Skeleton.jsx'
+import Loading from '../components/Loading.jsx'
+import Notice from '../components/Notice.jsx'
+import SearchBar from '../components/SearchBar.jsx'
 import { getShowsPage, getRecentShows, extractFacets } from '../api/tvmaze.js'
 import { getShows } from '../api/store.js'
-import { staggerContainer } from '../motion.js'
+import { AIR_STATUS, GENRES, LANGUAGES, TYPES, label } from '../labels.js'
+import { useSessionState } from '../session.js'
 
 const DISPLAY_STEP = 48
 
-// Statuts TVmaze → libellés FR.
-const STATUS_LABELS = {
-  Running: 'En cours',
-  Ended: 'Terminé',
-  'To Be Determined': 'À déterminer',
-  'In Development': 'En développement',
+// Critères de tri (clé → libellé + comparateur). Le libellé termine la phrase
+// « Montre-moi les séries …, <tri> d'abord. »
+const SORTS = {
+  popularity: ['les plus populaires', (a, b) => (b.weight ?? 0) - (a.weight ?? 0)],
+  rating: ['les mieux notées', (a, b) => (b.rating?.average ?? 0) - (a.rating?.average ?? 0)],
+  year_desc: ['les plus récentes', (a, b) => (b.premiered ?? '').localeCompare(a.premiered ?? '')],
+  year_asc: ['les plus anciennes', (a, b) => (a.premiered ?? '').localeCompare(b.premiered ?? '')],
+  name_asc: ['celles en A', (a, b) => a.name.localeCompare(b.name)],
+  name_desc: ['celles en Z', (a, b) => b.name.localeCompare(a.name)],
 }
 
-// Critères de tri (clé → libellé + comparateur).
-const SORTS = {
-  popularity: ['Popularité', (a, b) => (b.weight ?? 0) - (a.weight ?? 0)],
-  name_asc: ['Nom A→Z', (a, b) => a.name.localeCompare(b.name)],
-  name_desc: ['Nom Z→A', (a, b) => b.name.localeCompare(a.name)],
-  year_desc: ['Plus récent', (a, b) => (b.premiered ?? '').localeCompare(a.premiered ?? '')],
-  year_asc: ['Plus ancien', (a, b) => (a.premiered ?? '').localeCompare(b.premiered ?? '')],
-  rating: ['Mieux noté', (a, b) => (b.rating?.average ?? 0) - (a.rating?.average ?? 0)],
-}
+const NO_FILTERS = { genre: '', type: '', year: '', status: '', language: '', sort: 'popularity' }
 
 function mergeUnique(prev, next) {
   const seen = new Set(prev.map((s) => s.id))
   return [...prev, ...next.filter((s) => !seen.has(s.id))]
 }
 
-function FilterSelect({ label, allLabel, value, onChange, options }) {
+const distinct = (values) => [...new Set(values.filter(Boolean))].sort()
+
+const translated = (values, map, prefix = '') =>
+  values
+    .map((v) => [v, prefix + label(map, v)])
+    .sort((a, b) => a[1].localeCompare(b[1], 'fr'))
+
+// Options de filtres déduites des séries chargées : [valeur, texte dans la phrase].
+function filterOptions(shows) {
+  const { genres, types, languages } = extractFacets(shows)
+  const years = distinct(shows.map((s) => s.premiered?.slice(0, 4))).reverse()
+  return {
+    genre: translated(genres, GENRES, 'du genre '),
+    type: translated(types, TYPES, 'du type '),
+    language: translated(languages, LANGUAGES, 'en '),
+    status: translated(distinct(shows.map((s) => s.status)), AIR_STATUS),
+    year: years.map((y) => [y, `de ${y}`]),
+  }
+}
+
+// Filtrage + tri, côté navigateur (TVmaze ne sait pas le faire).
+function applyFilters(shows, { genre, type, year, status, language, sort }) {
+  return shows
+    .filter(
+      (s) =>
+        (!genre || s.genres?.includes(genre)) &&
+        (!type || s.type === type) &&
+        (!year || s.premiered?.slice(0, 4) === year) &&
+        (!status || s.status === status) &&
+        (!language || s.language === language),
+    )
+    .sort(SORTS[sort][1])
+}
+
+/** Un choix au milieu d'une phrase. */
+function Pick({ name, any, value, options, onChange }) {
   return (
-    <label className="flex flex-col gap-1 text-xs font-medium text-zinc-500">
-      {label}
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="min-w-[8rem] rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2 text-sm text-zinc-200 outline-none transition focus:border-amber-400/60 focus:ring-2 focus:ring-amber-400/20"
-      >
-        <option value="">{allLabel}</option>
-        {options.map((o) => (
-          <option key={o.value} value={o.value} className="bg-zinc-900">
-            {o.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <select
+      aria-label={name}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className="pick"
+    >
+      {any && <option value="">{any}</option>}
+      {options.map(([v, text]) => (
+        <option key={v} value={v}>
+          {text}
+        </option>
+      ))}
+    </select>
   )
 }
 
 export default function Discover() {
-  const [shows, setShows] = useState([])
-  const [listedIds, setListedIds] = useState(() => new Set())
-  const [loading, setLoading] = useState(true)
+  // Gardé en mémoire : revenir d'une fiche retrouve la même grille, au même endroit.
+  const [shows, setShows] = useSessionState('discover:shows', null)
+  const [listedIds, setListedIds] = useSessionState('discover:listed', () => new Set())
+  const [filters, setFilters] = useSessionState('discover:filters', NO_FILTERS)
+  const [displayCount, setDisplayCount] = useSessionState('discover:count', DISPLAY_STEP)
+  const [loadedPage, setLoadedPage] = useSessionState('discover:page', 0)
+  const [hasMore, setHasMore] = useSessionState('discover:more', true)
+  // Nouveautés (fin du catalogue TVmaze) chargées à la demande au tri « Plus récentes ».
+  const [recentLoaded, setRecentLoaded] = useSessionState('discover:recent', false)
+
+  const options = useMemo(() => filterOptions(shows ?? []), [shows])
+  const visible = useMemo(() => applyFilters(shows ?? [], filters), [shows, filters])
+
   const [error, setError] = useState(null)
-
-  // Pagination : combien de cartes affichées + jusqu'où on a chargé l'index TVmaze.
-  const [displayCount, setDisplayCount] = useState(DISPLAY_STEP)
-  const [loadedPage, setLoadedPage] = useState(0)
-  const [hasMore, setHasMore] = useState(true)
   const [loadingMore, setLoadingMore] = useState(false)
-  // Nouveautés (fin du catalogue TVmaze) chargées à la demande au tri « Plus récent ».
-  const [recentLoaded, setRecentLoaded] = useState(false)
   const [loadingRecent, setLoadingRecent] = useState(false)
-
-  // Filtres + tri.
-  const [genre, setGenre] = useState('')
-  const [type, setType] = useState('')
-  const [year, setYear] = useState('')
-  const [status, setStatus] = useState('')
-  const [language, setLanguage] = useState('')
-  const [sort, setSort] = useState('popularity')
+  const [moreFilters, setMoreFilters] = useState(false)
 
   useEffect(() => {
     let active = true
-    ;(async () => {
-      try {
-        const [page0, mine] = await Promise.all([getShowsPage(0), getShows()])
-        if (!active) return
-        setShows(page0)
-        setListedIds(new Set(mine.map((s) => s.tvmaze_id)))
-        setLoading(false)
-      } catch {
-        if (active) {
-          setError('Impossible de charger les séries.')
-          setLoading(false)
-        }
-      }
-    })()
+    // Première page du catalogue : seulement si on ne l'a pas déjà.
+    getShowsPage(0)
+      .then((page) => active && setShows((prev) => prev ?? page))
+      .catch(() => active && setError('Impossible de charger les séries. Recharge la page.'))
+    // Ma liste, elle, a pu changer depuis la dernière visite.
+    getShows()
+      .then((mine) => active && setListedIds(new Set(mine.map((s) => s.tvmaze_id))))
+      .catch(() => {}) // sans elle, les séries suivies affichent juste « Ajouter »
     return () => {
       active = false
     }
-  }, [])
+  }, [setShows, setListedIds])
 
   function handleAdded(id) {
     setListedIds((prev) => new Set(prev).add(id))
   }
 
-  // Changer un filtre/tri repart de la première « page » d'affichage.
-  function setFilter(setter) {
-    return (v) => {
-      setter(v)
+  // Changer un filtre ou le tri repart de la première « page » d'affichage.
+  function setFilter(key) {
+    return (value) => {
+      setFilters((prev) => ({ ...prev, [key]: value }))
       setDisplayCount(DISPLAY_STEP)
+      if (key === 'sort' && value === 'year_desc') loadRecent()
     }
   }
 
   function resetFilters() {
-    setGenre('')
-    setType('')
-    setYear('')
-    setStatus('')
-    setLanguage('')
-    setSort('popularity')
+    setFilters(NO_FILTERS)
     setDisplayCount(DISPLAY_STEP)
   }
 
-  // Tri : « Plus récent » charge d'abord les nouveautés depuis la fin du catalogue
+  // « Les plus récentes » charge d'abord les nouveautés depuis la fin du catalogue
   // TVmaze (sinon on ne trie que les séries anciennes déjà chargées). Une seule fois.
-  async function handleSortChange(v) {
-    const next = v || 'popularity'
-    setSort(next)
-    setDisplayCount(DISPLAY_STEP)
-    if (next === 'year_desc' && !recentLoaded && !loadingRecent) {
-      setLoadingRecent(true)
-      try {
-        const recent = await getRecentShows()
-        setShows((prev) => mergeUnique(prev, recent))
-        setRecentLoaded(true)
-      } catch {
-        /* on garde le pool actuel */
-      } finally {
-        setLoadingRecent(false)
-      }
+  async function loadRecent() {
+    if (recentLoaded || loadingRecent) return
+    setLoadingRecent(true)
+    try {
+      const recent = await getRecentShows()
+      setShows((prev) => mergeUnique(prev ?? [], recent))
+      setRecentLoaded(true)
+    } catch {
+      /* on garde les séries déjà chargées */
+    } finally {
+      setLoadingRecent(false)
     }
   }
 
   async function loadMore() {
     setDisplayCount((c) => c + DISPLAY_STEP)
     // Recharge une page d'index TVmaze si le pool local s'amenuise.
-    if (hasMore && !loadingMore && shows.length - displayCount < 2 * DISPLAY_STEP) {
+    if (hasMore && !loadingMore && visible.length - displayCount < 2 * DISPLAY_STEP) {
       setLoadingMore(true)
       try {
         const next = await getShowsPage(loadedPage + 1)
@@ -160,184 +170,122 @@ export default function Discover() {
     }
   }
 
-  // Options de filtres déduites des séries chargées.
-  const facets = useMemo(() => extractFacets(shows), [shows])
-  const years = useMemo(
-    () =>
-      [...new Set(shows.map((s) => s.premiered?.slice(0, 4)).filter(Boolean))].sort((a, b) =>
-        b.localeCompare(a),
-      ),
-    [shows],
-  )
-  const statuses = useMemo(
-    () => [...new Set(shows.map((s) => s.status).filter(Boolean))].sort(),
-    [shows],
-  )
-
-  // Filtrage + tri (client-side).
-  const visible = useMemo(() => {
-    const filtered = shows.filter(
-      (s) =>
-        (!genre || s.genres?.includes(genre)) &&
-        (!type || s.type === type) &&
-        (!year || s.premiered?.slice(0, 4) === year) &&
-        (!status || s.status === status) &&
-        (!language || s.language === language),
-    )
-    return filtered.sort(SORTS[sort][1])
-  }, [shows, genre, type, year, status, language, sort])
-
-  const anyFilter = genre || type || year || status || language || sort !== 'popularity'
-  const canLoadMore = displayCount < visible.length || hasMore
-
-  if (loading) {
-    return (
-      <section className="space-y-8">
-        <DiscoverHeader />
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
-          {Array.from({ length: 12 }).map((_, i) => (
-            <ShowCardSkeleton key={i} />
-          ))}
-        </div>
-      </section>
-    )
-  }
+  const extraActive = Boolean(filters.type || filters.year || filters.status || filters.language)
+  const anyFilter = extraActive || filters.genre || filters.sort !== 'popularity'
+  const showExtra = moreFilters || extraActive
 
   return (
-    <section className="space-y-8">
-      <DiscoverHeader />
-      <SearchBar onAdd={handleAdded} />
+    <div className="gutter pt-1.5 pb-20">
+      <h1 className="sr-only">Découvrir</h1>
+      <SearchBar listedIds={listedIds} onAdd={handleAdded} />
 
-      {error ? (
-        <p className="rounded-lg border border-rose-500/20 bg-rose-500/10 px-4 py-3 text-sm text-rose-300">
-          {error}
-        </p>
+      {error && !shows ? (
+        <Notice className="py-8">{error}</Notice>
+      ) : !shows ? (
+        <Loading className="py-6 text-lead" />
       ) : (
-        <div className="space-y-5">
-          {/* Barre de filtres + tri */}
-          <div className="flex flex-wrap items-end gap-3">
-            <FilterSelect
-              label="Genre"
-              allLabel="Tous les genres"
-              value={genre}
-              onChange={setFilter(setGenre)}
-              options={facets.genres.map((g) => ({ value: g, label: g }))}
+        <>
+          <p className="pt-5 text-[clamp(1.2rem,2.2vw,1.75rem)] leading-[1.9] text-soft">
+            Montre-moi les séries{' '}
+            <Pick
+              name="Genre"
+              any="de tous les genres"
+              value={filters.genre}
+              options={options.genre}
+              onChange={setFilter('genre')}
             />
-            <FilterSelect
-              label="Type"
-              allLabel="Tous les types"
-              value={type}
-              onChange={setFilter(setType)}
-              options={facets.types.map((t) => ({ value: t, label: t }))}
-            />
-            <FilterSelect
-              label="Année"
-              allLabel="Toutes les années"
-              value={year}
-              onChange={setFilter(setYear)}
-              options={years.map((y) => ({ value: y, label: y }))}
-            />
-            <FilterSelect
-              label="Statut"
-              allLabel="Tous les statuts"
-              value={status}
-              onChange={setFilter(setStatus)}
-              options={statuses.map((s) => ({ value: s, label: STATUS_LABELS[s] ?? s }))}
-            />
-            <FilterSelect
-              label="Langue"
-              allLabel="Toutes les langues"
-              value={language}
-              onChange={setFilter(setLanguage)}
-              options={facets.languages.map((l) => ({ value: l, label: l }))}
-            />
-            <FilterSelect
-              label="Trier par"
-              allLabel="Popularité"
-              value={sort === 'popularity' ? '' : sort}
-              onChange={handleSortChange}
-              options={Object.entries(SORTS)
-                .filter(([k]) => k !== 'popularity')
-                .map(([k, [lbl]]) => ({ value: k, label: lbl }))}
-            />
+            {showExtra && (
+              <>
+                {', '}
+                <Pick
+                  name="Type"
+                  any="de tous les types"
+                  value={filters.type}
+                  options={options.type}
+                  onChange={setFilter('type')}
+                />
+                {', '}
+                <Pick
+                  name="Année"
+                  any="de toutes les années"
+                  value={filters.year}
+                  options={options.year}
+                  onChange={setFilter('year')}
+                />
+                {', '}
+                <Pick
+                  name="Langue"
+                  any="dans toutes les langues"
+                  value={filters.language}
+                  options={options.language}
+                  onChange={setFilter('language')}
+                />
+                {', '}
+                <Pick
+                  name="Statut de diffusion"
+                  any="terminées ou non"
+                  value={filters.status}
+                  options={options.status}
+                  onChange={setFilter('status')}
+                />
+              </>
+            )}
+            {', '}
+            <Pick
+              name="Tri"
+              value={filters.sort}
+              options={Object.entries(SORTS).map(([k, [text]]) => [k, text])}
+              onChange={setFilter('sort')}
+            />{' '}
+            d’abord.
+          </p>
+
+          <div className="flex min-h-11 flex-wrap items-center gap-x-6 pt-1 pb-6 text-soft">
+            <span role="status" className="tabular-nums">
+              {loadingRecent
+                ? 'Chargement des séries récentes…'
+                : `${visible.length} série${visible.length > 1 ? 's' : ''}`}
+            </span>
+            {!showExtra && (
+              <button type="button" onClick={() => setMoreFilters(true)} className="link">
+                Préciser
+              </button>
+            )}
             {anyFilter && (
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="flex items-center gap-1.5 rounded-lg border border-zinc-800 px-3 py-2 text-sm text-zinc-400 transition hover:bg-zinc-800 hover:text-zinc-100"
-              >
-                <FunnelX size={16} /> Réinitialiser
+              <button type="button" onClick={resetFilters} className="link">
+                Tout effacer
               </button>
             )}
           </div>
 
-          <p className="flex items-center gap-2 text-sm text-zinc-500">
-            {loadingRecent ? (
-              <>
-                <CircleNotch size={14} className="animate-spin text-amber-400" />
-                Chargement des séries récentes…
-              </>
-            ) : (
-              <>
-                {visible.length} série{visible.length > 1 ? 's' : ''}
-                {visible.length > displayCount ? ` (${displayCount} affichées)` : ''}
-              </>
-            )}
-          </p>
-
           {visible.length === 0 ? (
-            <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-zinc-800 px-6 py-16 text-center">
-              <p className="text-zinc-400">Aucune série ne correspond à ces filtres.</p>
-            </div>
+            <p className="max-w-[18ch] py-6 text-title">Aucune série ne correspond.</p>
           ) : (
-            <motion.div
-              variants={staggerContainer}
-              initial="hidden"
-              animate="visible"
-              className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4"
-            >
-              {visible.slice(0, displayCount).map((show) => (
+            <div className="grid grid-cols-2 gap-x-3 gap-y-7 sm:grid-cols-[repeat(auto-fill,minmax(190px,1fr))] sm:gap-x-[18px] sm:gap-y-9">
+              {visible.slice(0, displayCount).map((show, i) => (
                 <DiscoverCard
                   key={show.id}
                   show={show}
+                  rank={i % DISPLAY_STEP}
                   inList={listedIds.has(show.id)}
                   onAdd={handleAdded}
                 />
               ))}
-            </motion.div>
-          )}
-
-          {canLoadMore && (
-            <div className="flex justify-center pt-2">
-              <button
-                type="button"
-                onClick={loadMore}
-                disabled={loadingMore}
-                className="flex items-center gap-2 rounded-lg border border-zinc-800 bg-zinc-900/60 px-5 py-2.5 text-sm font-medium text-zinc-200 transition hover:bg-zinc-800 active:scale-95 disabled:opacity-60"
-              >
-                {loadingMore ? (
-                  <>
-                    <CircleNotch size={16} className="animate-spin" /> Chargement…
-                  </>
-                ) : (
-                  'Charger plus'
-                )}
-              </button>
             </div>
           )}
-        </div>
-      )}
-    </section>
-  )
-}
 
-function DiscoverHeader() {
-  return (
-    <div>
-      <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Découvrir</h1>
-      <p className="mt-1.5 text-zinc-400">
-        Parcours les séries, filtre et trie, ou recherche un titre — puis ajoute-le à ta liste.
-      </p>
+          {(displayCount < visible.length || hasMore) && (
+            <button
+              type="button"
+              onClick={loadMore}
+              disabled={loadingMore}
+              className="btn btn-ghost mt-12"
+            >
+              {loadingMore ? 'Chargement…' : 'Voir plus de séries'}
+            </button>
+          )}
+        </>
+      )}
     </div>
   )
 }

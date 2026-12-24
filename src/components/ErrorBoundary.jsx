@@ -1,5 +1,4 @@
 import { Component } from 'react'
-import { WarningOctagon, ArrowClockwise } from '@phosphor-icons/react'
 
 /**
  * Capture les erreurs de rendu non gérées (composants enfants) et affiche un
@@ -24,23 +23,10 @@ export default class ErrorBoundary extends Component {
   render() {
     if (this.state.error) {
       return (
-        <div
-          role="alert"
-          className="flex min-h-[60vh] flex-col items-center justify-center gap-4 px-4 text-center"
-        >
-          <WarningOctagon size={48} weight="duotone" className="text-amber-400" />
-          <div className="space-y-1.5">
-            <h2 className="text-lg font-semibold text-zinc-100">Une erreur est survenue</h2>
-            <p className="max-w-sm text-sm text-zinc-400">
-              L&apos;affichage a rencontré un problème inattendu. Recharge la page pour réessayer.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => window.location.reload()}
-            className="flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-sm font-medium text-zinc-950 transition hover:bg-amber-400 active:scale-95"
-          >
-            <ArrowClockwise size={16} weight="bold" />
+        <div role="alert" className="gutter py-16">
+          <h2 className="max-w-[14ch] text-title">Cette page a planté.</h2>
+          <p className="mt-4 mb-6 text-soft">Recharge-la pour réessayer.</p>
+          <button type="button" onClick={() => window.location.reload()} className="btn">
             Recharger
           </button>
         </div>

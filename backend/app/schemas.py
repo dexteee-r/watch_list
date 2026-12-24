@@ -107,6 +107,9 @@ class ShowOut(BaseModel):
     started_at: datetime | None = None
     finished_at: datetime | None = None
     watched: int = 0
+    # Prochain épisode non vu (null si tout est vu).
+    next_season: int | None = None
+    next_episode: int | None = None
 
 
 class AddShowRequest(BaseModel):
@@ -152,6 +155,9 @@ class QuickWatchOut(BaseModel):
     total: int
     season: int | None = None
     episode: int | None = None
+    # Épisode à suivre APRÈS ce marquage (null si tout est vu).
+    next_season: int | None = None
+    next_episode: int | None = None
 
 
 class RatingItem(BaseModel):

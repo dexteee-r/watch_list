@@ -1,14 +1,16 @@
-import { useEffect, useState } from 'react'
-import { useParams, useNavigate, useLocation } from 'react-router-dom'
-import { motion } from 'framer-motion'
-import { CaretLeft, Plus, CaretDown } from '@phosphor-icons/react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import EpisodeGrid from '../components/EpisodeGrid.jsx'
+import Loading from '../components/Loading.jsx'
+import Notice from '../components/Notice.jsx'
+import Poster from '../components/Poster.jsx'
 import ProgressBar from '../components/ProgressBar.jsx'
 import { getShowDetails, getEpisodes } from '../api/tvmaze.js'
 import {
   getShow,
   getProgress,
   addShow,
+  removeShow,
   setStatus,
   updateShow,
   markWatched,
@@ -16,34 +18,55 @@ import {
   getRatings,
   setRating,
   deleteRating,
-  STATUSES,
 } from '../api/store.js'
-import { STATUS_LABELS } from '../labels.js'
-import { EASE_OUT, tap } from '../motion.js'
+import { STATUS_LABELS, countLabel, episodeLabel, genreList } from '../labels.js'
+import { useTravel } from '../navigation.js'
 
-function stripHtml(html) {
-  return html ? html.replace(/<[^>]*>/g, '') : ''
+const NOT_SAVED = 'Modification non enregistrée. Vérifie ta connexion et réessaie.'
+
+// Le résumé TVmaze arrive en HTML. DOMParser le lit sans rien exécuter ni charger, et
+// décode les entités (&amp; …) au passage.
+function plainText(html) {
+  return html
+    ? (new DOMParser().parseFromString(html, 'text/html').body.textContent ?? '').trim()
+    : ''
+}
+
+function groupBySeason(episodes) {
+  const map = new Map()
+  for (const ep of episodes) {
+    if (!map.has(ep.season)) map.set(ep.season, [])
+    map.get(ep.season).push(ep)
+  }
+  return [...map.entries()]
+    .map(([season, eps]) => [season, eps.sort((a, b) => a.number - b.number)])
+    .sort((a, b) => a[0] - b[0])
+}
+
+// Prochain épisode = premier non vu dans l'ordre (même règle que le backend).
+function firstUnwatched(seasons, watchedSet) {
+  for (const [season, eps] of seasons) {
+    const ep = eps.find((e) => !watchedSet.has(`${season}-${e.number}`))
+    if (ep) return { season, number: ep.number }
+  }
+  return null
 }
 
 export default function ShowDetail() {
   const id = Number(useParams().id)
   const navigate = useNavigate()
-  const location = useLocation()
-
-  // « default » = page ouverte directement (lien, rechargement) : pas d'historique
-  // dans l'appli, on retombe sur l'accueil.
-  function handleBack() {
-    if (location.key !== 'default') navigate(-1)
-    else navigate('/')
-  }
+  const { goBack } = useTravel()
+  // Ce que la page d'origine savait déjà : titre et affiche sont là dès la première image.
+  const preview = useLocation().state?.preview
 
   const [details, setDetails] = useState(null)
   const [episodes, setEpisodes] = useState([])
   const [localShow, setLocalShow] = useState(null)
   const [watchedSet, setWatchedSet] = useState(() => new Set())
   const [ratings, setRatings] = useState({})
-  const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [notice, setNotice] = useState(null)
+  const [busy, setBusy] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -57,17 +80,13 @@ export default function ShowDetail() {
           getRatings(id),
         ])
         if (!active) return
-        setDetails(det)
         setEpisodes(eps)
         setLocalShow(local ?? null)
         setWatchedSet(new Set(prog.map((p) => `${p.season}-${p.episode}`)))
         setRatings(Object.fromEntries(rats.map((r) => [r.season, r.rating])))
-        setLoading(false)
+        setDetails(det)
       } catch {
-        if (active) {
-          setError('Impossible de charger cette série.')
-          setLoading(false)
-        }
+        if (active) setError('Impossible de charger cette série. Recharge la page.')
       }
     })()
     return () => {
@@ -76,229 +95,293 @@ export default function ShowDetail() {
   }, [id])
 
   const tracked = localShow !== null
+  const seasons = useMemo(() => groupBySeason(episodes), [episodes])
+
+  const next = firstUnwatched(seasons, watchedSet)
 
   // Reporte à l'écran des épisodes que l'API vient d'enregistrer. On part de l'état
   // courant (`prev`) et non du `watchedSet` lu au moment du clic : plusieurs actions
   // peuvent être en cours en même temps, et chacune effacerait sinon les autres.
-  function applyWatched(keys, watched) {
+  const applyWatched = useCallback((keys, watched) => {
     setWatchedSet((prev) => {
-      const next = new Set(prev)
+      const result = new Set(prev)
       for (const key of keys) {
-        if (watched) next.add(key)
-        else next.delete(key)
+        if (watched) result.add(key)
+        else result.delete(key)
       }
-      return next
+      return result
+    })
+  }, [])
+
+  // Re-sync statut + dates (le backend pose started_at au 1er épisode et passe
+  // en « Terminé » + finished_at quand tout est vu).
+  const refresh = useCallback(async () => {
+    const fresh = await getShow(id)
+    if (fresh) setLocalShow(fresh)
+  }, [id])
+
+  // Lance une action et prévient si elle échoue, au lieu d'échouer en silence.
+  const attempt = useCallback(async (action) => {
+    setNotice(null)
+    try {
+      await action()
+    } catch {
+      setNotice(NOT_SAVED)
+    }
+  }, [])
+
+  const handleToggle = useCallback(
+    (season, number, watched) =>
+      attempt(async () => {
+        if (watched) await unmarkWatched(id, season, number)
+        else await markWatched(id, season, number)
+        applyWatched([`${season}-${number}`], !watched)
+        await refresh()
+      }),
+    [id, attempt, applyWatched, refresh],
+  )
+
+  // Coche (ou décoche) d'un coup plusieurs épisodes d'une saison. On n'envoie que
+  // les épisodes dont l'état change, un par un pour rester sous le rate-limit.
+  const handleToggleSeason = useCallback(
+    (season, eps, markAll) =>
+      attempt(async () => {
+        const targets = eps.filter((e) => watchedSet.has(`${season}-${e.number}`) !== markAll)
+        if (targets.length === 0) return
+        const done = []
+        try {
+          for (const ep of targets) {
+            if (markAll) await markWatched(id, season, ep.number)
+            else await unmarkWatched(id, season, ep.number)
+            done.push(`${season}-${ep.number}`)
+          }
+        } finally {
+          applyWatched(done, markAll)
+          await refresh()
+        }
+      }),
+    [id, watchedSet, attempt, applyWatched, refresh],
+  )
+
+  async function handleWatchNext() {
+    if (busy || !next) return
+    setBusy(true)
+    await handleToggle(next.season, next.number, false)
+    setBusy(false)
+  }
+
+  function handleStatusChange(status) {
+    return attempt(async () => {
+      await setStatus(id, status)
+      // « Terminé » coche tous les épisodes côté backend → on le reflète à l'écran.
+      if (status === 'completed') {
+        setWatchedSet(new Set(episodes.map((e) => `${e.season}-${e.number}`)))
+      }
+      await refresh()
     })
   }
 
-  async function handleToggle(season, number, watched) {
-    if (!tracked) return
-    if (watched) await unmarkWatched(id, season, number)
-    else await markWatched(id, season, number)
-    applyWatched([`${season}-${number}`], !watched)
-    // Re-sync statut + dates (le backend pose started_at au 1er épisode et passe
-    // en « Terminé » + finished_at quand tout est vu).
-    const fresh = await getShow(id)
-    if (fresh) setLocalShow(fresh)
-  }
-
-  // Coche (ou décoche) d'un coup tous les épisodes d'une saison. On n'envoie que
-  // les épisodes dont l'état change, un par un pour rester sous le rate-limit.
-  async function handleToggleSeason(season, eps, markAll) {
-    if (!tracked) return
-    const targets = eps.filter((e) => watchedSet.has(`${season}-${e.number}`) !== markAll)
-    if (targets.length === 0) return
-    const done = []
-    try {
-      for (const ep of targets) {
-        if (markAll) await markWatched(id, season, ep.number)
-        else await unmarkWatched(id, season, ep.number)
-        done.push(`${season}-${ep.number}`)
-      }
-    } finally {
-      applyWatched(done, markAll)
-      const fresh = await getShow(id)
-      if (fresh) setLocalShow(fresh)
-    }
-  }
-
-  async function handleStatusChange(status) {
-    await setStatus(id, status)
-    // « Terminé » coche tous les épisodes côté backend → on le reflète à l'écran.
-    if (status === 'completed') {
-      setWatchedSet(new Set(episodes.map((e) => `${e.season}-${e.number}`)))
-    }
-    const fresh = await getShow(id)
-    if (fresh) setLocalShow(fresh)
-  }
-
-  async function handleDateChange(field, value) {
+  function handleDateChange(field, value) {
     const iso = value ? `${value}T00:00:00Z` : null
-    await updateShow(id, { [field]: iso })
-    setLocalShow((prev) => ({ ...prev, [field]: iso }))
+    return attempt(async () => {
+      await updateShow(id, { [field]: iso })
+      setLocalShow((prev) => ({ ...prev, [field]: iso }))
+    })
   }
 
-  async function handleRate(season, rating) {
-    if (rating == null) {
-      await deleteRating(id, season)
-      setRatings((prev) => {
-        const next = { ...prev }
-        delete next[season]
-        return next
-      })
-    } else {
-      await setRating(id, season, rating)
-      setRatings((prev) => ({ ...prev, [season]: rating }))
-    }
+  function handleRate(season, rating) {
+    return attempt(async () => {
+      if (rating == null) await deleteRating(id, season)
+      else await setRating(id, season, rating)
+      setRatings((prev) => ({ ...prev, [season]: rating ?? undefined }))
+    })
   }
 
   async function handleAdd() {
-    const added = await addShow(id, 'watching')
-    setLocalShow(added)
+    setBusy(true)
+    await attempt(async () => setLocalShow(await addShow(id, 'watching')))
+    setBusy(false)
   }
 
-  if (loading) return <DetailSkeleton />
-  if (error) return <p className="text-rose-400">{error}</p>
+  function handleRemove() {
+    return attempt(async () => {
+      await removeShow(id)
+      navigate('/watchlist')
+    })
+  }
+
+  const name = details?.name ?? preview?.name
+  const poster = details ? details.image?.medium : preview?.poster
+  const meta = [details?.premiered?.slice(0, 4), genreList(details?.genres)].filter(Boolean)
 
   return (
-    <article className="space-y-8">
-      <button
-        type="button"
-        onClick={handleBack}
-        className="inline-flex items-center gap-1 text-sm text-zinc-400 transition hover:text-zinc-100"
-      >
-        <CaretLeft size={16} weight="bold" /> Retour
-      </button>
+    <article>
+      <header className="gutter grid grid-cols-[34%_minmax(0,1fr)] gap-x-[clamp(18px,4vw,60px)] gap-y-5 pt-3.5 pb-8 md:grid-cols-[clamp(150px,24vw,320px)_minmax(0,1fr)] md:grid-rows-[1fr_auto]">
+        <div
+          data-poster={id}
+          className="relative aspect-2/3 self-start overflow-hidden bg-raised md:row-span-2"
+        >
+          {(details || preview) && (
+            <Poster key={poster} src={poster} alt={name ? `Affiche de ${name}` : ''} />
+          )}
+        </div>
 
-      {/* Cinematic hero */}
-      <header className="relative overflow-hidden rounded-2xl border border-zinc-800">
-        {details.image?.original || details.image?.medium ? (
-          <div
-            aria-hidden
-            className="absolute inset-0 scale-110 bg-cover bg-center opacity-30 blur-2xl"
-            style={{ backgroundImage: `url(${details.image.original ?? details.image.medium})` }}
-          />
-        ) : null}
-        <div className="absolute inset-0 bg-gradient-to-t from-zinc-950 via-zinc-950/85 to-zinc-950/60" />
+        <div className="self-end md:self-start">
+          <button type="button" onClick={() => goBack(id)} className="link">
+            Retour
+          </button>
+          {name ? (
+            <h1 className="mt-1 mb-3 -ml-[0.04em] text-display wrap-break-word hyphens-auto">
+              {/* `key` : le titre ne se relève pas quand les détails arrivent. */}
+              <span className="rise-line" key="title">
+                <span>{name}</span>
+              </span>
+            </h1>
+          ) : (
+            !error && <Loading className="mt-1 mb-3 text-display" />
+          )}
+          <p className="min-h-[1.5em] text-soft">{meta.join(', ')}</p>
+        </div>
 
-        <div className="relative flex flex-col gap-5 p-5 sm:flex-row sm:p-7">
-          {details.image?.medium ? (
-            <motion.img
-              src={details.image.medium}
-              alt={details.name}
-              initial={{ opacity: 0, scale: 0.96 }}
-              animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 0.4, ease: EASE_OUT }}
-              className="h-64 w-44 flex-shrink-0 self-center rounded-xl object-cover shadow-2xl shadow-black/50 sm:self-start"
-            />
-          ) : null}
-
-          <div className="flex-1 space-y-4">
-            <div>
-              <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">
-                {details.name}
-              </h1>
-              <p className="mt-1 text-sm text-zinc-400">
-                {details.premiered?.slice(0, 4) ?? '—'}
-                {details.genres?.length ? ` · ${details.genres.join(' · ')}` : ''}
-              </p>
-            </div>
-
-            {tracked ? (
-              <div className="relative inline-block">
-                <select
-                  value={localShow.status}
-                  onChange={(e) => handleStatusChange(e.target.value)}
-                  className="appearance-none rounded-lg border border-zinc-700 bg-zinc-900/80 py-2 pl-3 pr-9 text-sm font-medium text-zinc-100 outline-none transition focus:border-amber-400/60 focus:ring-2 focus:ring-amber-400/20"
-                >
-                  {STATUSES.map((s) => (
-                    <option key={s} value={s} className="bg-zinc-900">
-                      {STATUS_LABELS[s]}
-                    </option>
-                  ))}
-                </select>
-                <CaretDown
-                  size={16}
-                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500"
-                />
-              </div>
-            ) : (
-              <motion.button
-                type="button"
-                onClick={handleAdd}
-                whileTap={tap}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-400 px-4 py-2 text-sm font-semibold text-zinc-950 transition hover:bg-amber-300"
-              >
-                <Plus size={16} weight="bold" /> Ajouter à ma liste
-              </motion.button>
-            )}
-
-            <ProgressBar value={watchedSet.size} max={episodes.length} />
-
-            {tracked ? (
-              <div className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
-                <label className="flex items-center gap-2 text-zinc-400">
-                  Commencé le
-                  <input
-                    type="date"
-                    value={localShow.started_at?.slice(0, 10) ?? ''}
-                    onChange={(e) => handleDateChange('started_at', e.target.value)}
-                    className="rounded-md border border-zinc-700 bg-zinc-900/80 px-2 py-1 text-zinc-200 outline-none transition [color-scheme:dark] focus:border-amber-400/60 focus:ring-2 focus:ring-amber-400/20"
-                  />
-                </label>
-                <label className="flex items-center gap-2 text-zinc-400">
-                  Terminé le
-                  <input
-                    type="date"
-                    value={localShow.finished_at?.slice(0, 10) ?? ''}
-                    onChange={(e) => handleDateChange('finished_at', e.target.value)}
-                    className="rounded-md border border-zinc-700 bg-zinc-900/80 px-2 py-1 text-zinc-200 outline-none transition [color-scheme:dark] focus:border-amber-400/60 focus:ring-2 focus:ring-amber-400/20"
-                  />
-                </label>
-              </div>
-            ) : null}
-
-            {details.summary ? (
-              <p className="max-w-prose text-sm leading-relaxed text-zinc-400">
-                {stripHtml(details.summary)}
-              </p>
-            ) : null}
-          </div>
+        <div className="col-span-full grid items-end gap-x-[4vw] gap-y-5 md:col-span-1 md:col-start-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+          {error ? (
+            <Notice>{error}</Notice>
+          ) : (
+            details && (
+              <>
+                <div className="page">
+                  {tracked && (
+                    <p className="text-lead">{episodeLabel(next?.season, next?.number)}</p>
+                  )}
+                  <p className="tabular-nums">
+                    {tracked
+                      ? countLabel(watchedSet.size, episodes.length)
+                      : `${episodes.length} épisodes en ${seasons.length} saison${seasons.length > 1 ? 's' : ''}`}
+                  </p>
+                  {tracked && <ProgressBar value={watchedSet.size} max={episodes.length} />}
+                  <div className="mt-4">
+                    {!tracked ? (
+                      <button type="button" className="btn" disabled={busy} onClick={handleAdd}>
+                        Ajouter à ma liste
+                      </button>
+                    ) : (
+                      next && (
+                        <button type="button" className="btn" onClick={handleWatchNext}>
+                          Épisode vu
+                        </button>
+                      )
+                    )}
+                  </div>
+                </div>
+                <Summary text={plainText(details.summary)} />
+              </>
+            )
+          )}
         </div>
       </header>
 
-      {!tracked && (
-        <p className="rounded-lg border border-amber-500/20 bg-amber-500/10 px-4 py-3 text-sm text-amber-300">
-          Ajoute cette série à ta liste pour suivre tes épisodes.
-        </p>
+      {details && tracked && (
+        <div className="gutter page flex flex-wrap items-end gap-x-11 gap-y-3.5 border-y border-line py-[18px]">
+          <Field label="Statut">
+            <select
+              value={localShow.status}
+              onChange={(e) => handleStatusChange(e.target.value)}
+              className="plain-select -ml-1 block min-h-11 bg-transparent text-lg text-ink"
+            >
+              {Object.entries(STATUS_LABELS).map(([value, text]) => (
+                <option key={value} value={value}>
+                  {text}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {[
+            ['started_at', 'Commencé le'],
+            ['finished_at', 'Terminé le'],
+          ].map(([field, text]) => (
+            <Field key={field} label={text}>
+              <input
+                type="date"
+                value={localShow[field]?.slice(0, 10) ?? ''}
+                onChange={(e) => handleDateChange(field, e.target.value)}
+                className="block min-h-11 bg-transparent text-lg text-ink"
+              />
+            </Field>
+          ))}
+          <RemoveButton onConfirm={handleRemove} />
+        </div>
       )}
 
-      <EpisodeGrid
-        episodes={episodes}
-        watchedSet={watchedSet}
-        onToggle={handleToggle}
-        onToggleSeason={handleToggleSeason}
-        disabled={!tracked}
-        ratings={ratings}
-        onRate={handleRate}
-      />
+      {details && (
+        <div className="page">
+          <EpisodeGrid
+            seasons={seasons}
+            watchedSet={watchedSet}
+            next={tracked ? next : null}
+            onToggle={handleToggle}
+            onToggleSeason={handleToggleSeason}
+            disabled={!tracked}
+            ratings={ratings}
+            onRate={handleRate}
+          />
+        </div>
+      )}
+
+      {/* Collé en bas de l'écran : visible quelle que soit la saison qu'on est en train de cocher. */}
+      <div className={notice ? 'gutter sticky bottom-0 z-30 bg-raised py-4' : ''}>
+        <Notice>{notice}</Notice>
+      </div>
     </article>
   )
 }
 
-function DetailSkeleton() {
+function Field({ label, children }) {
   return (
-    <div className="space-y-8">
-      <div className="h-4 w-16 animate-pulse rounded bg-zinc-800" />
-      <div className="flex flex-col gap-5 rounded-2xl border border-zinc-800 p-5 sm:flex-row sm:p-7">
-        <div className="h-64 w-44 flex-shrink-0 animate-pulse rounded-xl bg-zinc-800" />
-        <div className="flex-1 space-y-3">
-          <div className="h-8 w-2/3 animate-pulse rounded bg-zinc-800" />
-          <div className="h-4 w-1/3 animate-pulse rounded bg-zinc-800" />
-          <div className="h-9 w-40 animate-pulse rounded-lg bg-zinc-800" />
-          <div className="h-2 w-full animate-pulse rounded bg-zinc-800" />
-        </div>
-      </div>
+    <label className="text-[15px] text-soft">
+      {label}
+      {children}
+    </label>
+  )
+}
+
+// Certains résumés TVmaze font vingt lignes : on en montre six, le reste à la demande.
+const LONG_SUMMARY = 420
+
+function Summary({ text }) {
+  const [full, setFull] = useState(false)
+  if (!text) return null
+  const long = text.length > LONG_SUMMARY
+  return (
+    <div className="page max-w-[60ch] text-ink/85">
+      <p className={long && !full ? 'line-clamp-6' : ''}>{text}</p>
+      {long && (
+        <button type="button" onClick={() => setFull((v) => !v)} className="link">
+          {full ? 'Réduire' : 'Lire la suite'}
+        </button>
+      )}
+    </div>
+  )
+}
+
+// Retirer une série efface aussi ses épisodes vus : on le dit, et on demande.
+function RemoveButton({ onConfirm }) {
+  const [asking, setAsking] = useState(false)
+  if (!asking) {
+    return (
+      <button type="button" onClick={() => setAsking(true)} className="link text-soft md:ml-auto">
+        Retirer de ma liste
+      </button>
+    )
+  }
+  return (
+    <div role="group" className="flex flex-wrap items-center gap-x-5 md:ml-auto">
+      <span>Tes épisodes vus seront effacés.</span>
+      <button type="button" onClick={onConfirm} className="link text-alert">
+        Retirer
+      </button>
+      <button type="button" autoFocus onClick={() => setAsking(false)} className="link">
+        Garder
+      </button>
     </div>
   )
 }

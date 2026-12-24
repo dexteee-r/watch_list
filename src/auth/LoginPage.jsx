@@ -1,11 +1,16 @@
 import { useState } from 'react'
-import { motion } from 'framer-motion'
-import { FilmSlate, CircleNotch, Eye, EyeSlash } from '@phosphor-icons/react'
+import Notice from '../components/Notice.jsx'
 import { useAuth } from './context.js'
-import { tap } from '../motion.js'
+
+// Affiches de l'écran d'accueil, une au hasard à chaque ouverture.
+const POSTERS = ['211/528026', '548/1371406', '501/1253519', '504/1262352'].map(
+  (path) => `https://static.tvmaze.com/uploads/images/original_untouched/${path}.jpg`,
+)
 
 export default function LoginPage() {
   const { login } = useAuth()
+  const [poster] = useState(() => POSTERS[Math.floor(Math.random() * POSTERS.length)])
+  const [posterReady, setPosterReady] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState(null)
@@ -26,94 +31,74 @@ export default function LoginPage() {
   }
 
   const field =
-    'w-full rounded-lg border border-zinc-700 bg-zinc-900/80 px-3.5 py-2.5 text-sm text-zinc-100 outline-none transition placeholder:text-zinc-600 focus:border-amber-400/60 focus:ring-2 focus:ring-amber-400/20'
+    'block h-12 w-full border-b border-soft bg-transparent text-xl text-ink outline-none transition-[border-color,box-shadow] duration-(--quick) focus:border-ink focus:shadow-[0_1px_0_var(--color-ink)]'
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-zinc-950 px-4">
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
-        className="w-full max-w-sm"
+    <main className="grid min-h-dvh md:grid-cols-[minmax(0,1fr)_minmax(0,44%)]">
+      <form
+        onSubmit={handleSubmit}
+        className="gutter order-2 w-full max-w-[640px] self-center py-7 md:order-none md:py-10"
       >
-        <div className="mb-8 flex flex-col items-center text-center">
-          <FilmSlate size={36} weight="duotone" className="text-amber-400" />
-          <h1 className="mt-3 text-xl font-semibold tracking-tight">Watch List</h1>
-          <p className="mt-1 text-sm text-zinc-500">Connecte-toi pour accéder à ta liste.</p>
+        <h1
+          aria-label="Watch List"
+          className="mb-[0.45em] -ml-[0.04em] text-[clamp(3.5rem,9vw,8.25rem)] leading-[0.92] tracking-[-0.04em]"
+        >
+          {['Watch', 'List'].map((word, i) => (
+            <span key={word} aria-hidden className="rise-line" style={{ '--i': i }}>
+              <span>{word}</span>
+            </span>
+          ))}
+        </h1>
+
+        <label className="mb-[22px] block text-soft">
+          Email
+          <input
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className={field}
+          />
+        </label>
+
+        <div className="relative mb-[22px]">
+          <label className="block text-soft">
+            Mot de passe
+            <input
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className={`${field} pr-24`}
+            />
+          </label>
+          <button
+            type="button"
+            onClick={() => setShowPassword((v) => !v)}
+            aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+            className="absolute right-0 bottom-0.5 min-h-11 text-soft hover:text-ink"
+          >
+            {showPassword ? 'Masquer' : 'Afficher'}
+          </button>
         </div>
 
-        <form
-          onSubmit={handleSubmit}
-          className="space-y-4 rounded-2xl border border-zinc-800 bg-zinc-900/40 p-6"
-        >
-          <div className="space-y-1.5">
-            <label htmlFor="email" className="text-sm font-medium text-zinc-300">
-              Email
-            </label>
-            <input
-              id="email"
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              className={field}
-              placeholder="toi@exemple.com"
-            />
-          </div>
+        <Notice className="mb-[22px]">{error}</Notice>
 
-          <div className="space-y-1.5">
-            <label htmlFor="password" className="text-sm font-medium text-zinc-300">
-              Mot de passe
-            </label>
-            <div className="relative">
-              <input
-                id="password"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="current-password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className={`${field} pr-10`}
-                placeholder="••••••••"
-              />
-              <button
-                type="button"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                className="absolute inset-y-0 right-0 flex items-center px-3 text-zinc-500 transition hover:text-zinc-300"
-              >
-                {showPassword ? <EyeSlash size={18} /> : <Eye size={18} />}
-              </button>
-            </div>
-          </div>
+        <button type="submit" disabled={submitting} className="btn">
+          {submitting ? 'Connexion…' : 'Se connecter'}
+        </button>
+        <p className="mt-[22px] text-soft">Pas de compte ? Demande à l’administrateur.</p>
+      </form>
 
-          {error ? (
-            <p className="rounded-lg border border-rose-500/20 bg-rose-500/10 px-3 py-2 text-sm text-rose-300">
-              {error}
-            </p>
-          ) : null}
-
-          <motion.button
-            type="submit"
-            disabled={submitting}
-            whileTap={tap}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-amber-400 px-4 py-2.5 text-sm font-semibold text-zinc-950 transition hover:bg-amber-300 disabled:opacity-60"
-          >
-            {submitting ? (
-              <>
-                <CircleNotch size={16} className="animate-spin" /> Connexion…
-              </>
-            ) : (
-              'Se connecter'
-            )}
-          </motion.button>
-        </form>
-
-        <p className="mt-5 text-center text-xs text-zinc-600">
-          Pas de compte ? Demande à l'administrateur de t'en créer un.
-        </p>
-      </motion.div>
-    </div>
+      <div className="relative h-[34dvh] overflow-hidden bg-raised md:h-auto">
+        {/* Montée seulement une fois chargée, pour que le volet dévoile une image complète. */}
+        <img src={poster} alt="" className="hidden" onLoad={() => setPosterReady(true)} />
+        {posterReady && (
+          <img src={poster} alt="" className="wipe absolute inset-0 h-full w-full object-cover" />
+        )}
+      </div>
+    </main>
   )
 }

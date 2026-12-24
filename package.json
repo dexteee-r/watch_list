@@ -11,8 +11,7 @@
     "lint": "eslint ."
   },
   "dependencies": {
-    "@fontsource-variable/outfit": "^5.2.8",
-    "@phosphor-icons/react": "^2.1.10",
+    "@fontsource-variable/jost": "^5.3.1",
     "framer-motion": "^12.40.0",
     "react": "^19.2.6",
     "react-dom": "^19.2.6",

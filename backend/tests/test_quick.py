@@ -55,3 +55,39 @@ async def test_watch_next_sets_started_at(client, make_user, monkeypatch):
     assert (await client.get("/api/shows/999", headers=h)).json()["started_at"] is None
     await client.post("/api/shows/999/progress/next", headers=h)
     assert (await client.get("/api/shows/999", headers=h)).json()["started_at"] is not None
+
+
+def _next(payload):
+    return payload["next_season"], payload["next_episode"]
+
+
+async def test_next_episode_exposed_everywhere(client, make_user, monkeypatch):
+    """`next_*` suit la progression dans la liste, la fiche et la réponse du « +1 »."""
+    h = await _setup(client, make_user, monkeypatch, "q3@example.com")
+
+    async def seen_from_list_and_detail():
+        listed = (await client.get("/api/shows", headers=h)).json()[0]
+        detail = (await client.get("/api/shows/999", headers=h)).json()
+        assert _next(listed) == _next(detail)
+        return _next(listed)
+
+    assert await seen_from_list_and_detail() == (1, 1)
+    # Un trou dans la progression : l'épisode 1 reste le prochain à voir.
+    await client.post("/api/shows/999/progress", json={"season": 1, "episode": 2}, headers=h)
+    assert await seen_from_list_and_detail() == (1, 1)
+    # Le +1 comble le trou et annonce la saison suivante.
+    r = (await client.post("/api/shows/999/progress/next", headers=h)).json()
+    assert (r["season"], r["episode"]) == (1, 1) and _next(r) == (2, 1)
+    assert await seen_from_list_and_detail() == (2, 1)
+    r = (await client.post("/api/shows/999/progress/next", headers=h)).json()
+    assert _next(r) == (None, None)
+    assert await seen_from_list_and_detail() == (None, None)
+
+
+async def test_next_episode_isolated_between_users(client, make_user, monkeypatch):
+    """Ce qu'un utilisateur a vu ne décale pas le prochain épisode d'un autre."""
+    a = await _setup(client, make_user, monkeypatch, "q4@example.com")
+    b = await _setup(client, make_user, monkeypatch, "q5@example.com")
+    await client.post("/api/shows/999/progress/next", headers=a)
+    assert _next((await client.get("/api/shows", headers=a)).json()[0]) == (1, 2)
+    assert _next((await client.get("/api/shows", headers=b)).json()[0]) == (1, 1)

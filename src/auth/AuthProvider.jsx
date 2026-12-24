@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AuthContext } from './context.js'
+import { clearSession } from '../session.js'
 import { fetchMe, login as apiLogin, logout as apiLogout } from './api.js'
 
 export function AuthProvider({ children }) {
@@ -25,11 +26,14 @@ export function AuthProvider({ children }) {
   }, [])
 
   const login = useCallback(async (email, password) => {
-    setUser(await apiLogin(email, password))
+    const me = await apiLogin(email, password)
+    clearSession()
+    setUser(me)
   }, [])
 
   const signOut = useCallback(async () => {
     await apiLogout()
+    clearSession()
     setUser(null)
   }, [])
 

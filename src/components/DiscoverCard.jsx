@@ -1,81 +1,48 @@
-import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { motion } from 'framer-motion'
-import { Plus, Check, CircleNotch } from '@phosphor-icons/react'
-import { addShow } from '../api/store.js'
-import { riseItem, SPRING, tap } from '../motion.js'
+import { rise } from '../motion.js'
+import { isPlainClick, useTravel } from '../navigation.js'
+import { useAddShow } from '../useAddShow.js'
 
-export default function DiscoverCard({ show, inList, onAdd }) {
-  const [locallyAdded, setLocallyAdded] = useState(false)
-  const [adding, setAdding] = useState(false)
-  const added = inList || locallyAdded
-  const year = show.premiered ? show.premiered.slice(0, 4) : '—'
-
-  async function handleAdd(e) {
-    e.preventDefault() // don't follow the card link
-    if (added || adding) return
-    setAdding(true)
-    try {
-      await addShow(show.id, 'plan_to_watch')
-      setLocallyAdded(true)
-      onAdd?.(show.id)
-    } finally {
-      setAdding(false)
-    }
-  }
+export default function DiscoverCard({ show, rank, inList, onAdd }) {
+  const { openShow } = useTravel()
+  const { add, text, disabled } = useAddShow(show.id, inList, onAdd)
+  const preview = { name: show.name, poster: show.image?.medium }
 
   return (
-    <motion.div variants={riseItem} layout className="group relative">
+    <motion.article variants={rise} custom={rank} initial="hidden" animate="visible">
       <Link
         to={`/show/${show.id}`}
-        className="block overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900/60 transition-colors hover:border-zinc-700"
+        state={{ preview }}
+        onClick={(e) => {
+          if (!isPlainClick(e)) return
+          e.preventDefault()
+          openShow(show.id, preview)
+        }}
+        className="group block"
       >
-        <div className="relative overflow-hidden">
-          {show.image?.medium ? (
-            <motion.img
-              src={show.image.medium}
-              alt={show.name}
-              className="aspect-2/3 w-full object-cover"
-              whileHover={{ scale: 1.05 }}
-              transition={SPRING}
-            />
-          ) : (
-            <div className="flex aspect-2/3 w-full items-center justify-center bg-zinc-800 text-sm text-zinc-600">
-              Pas d'image
-            </div>
-          )}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-zinc-950/70 via-transparent to-transparent" />
-
-          <motion.button
-            type="button"
-            onClick={handleAdd}
-            disabled={added || adding}
-            whileTap={added ? undefined : tap}
-            aria-label={added ? `${show.name} dans ma liste` : `Ajouter ${show.name}`}
-            className={`absolute right-2 top-2 z-10 flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-sm transition ${
-              added
-                ? 'bg-emerald-500/90 text-white'
-                : 'bg-zinc-950/70 text-zinc-100 opacity-0 hover:bg-amber-400 hover:text-zinc-950 focus:opacity-100 group-hover:opacity-100'
-            }`}
-          >
-            {added ? (
-              <Check size={16} weight="bold" />
-            ) : adding ? (
-              <CircleNotch size={16} className="animate-spin" />
-            ) : (
-              <Plus size={16} weight="bold" />
-            )}
-          </motion.button>
+        <div data-poster={show.id} className="aspect-2/3 overflow-hidden bg-raised">
+          <img
+            src={show.image.medium}
+            alt=""
+            loading="lazy"
+            className="h-full w-full object-cover transition-transform duration-(--ample) ease-out group-hover:scale-104"
+          />
         </div>
-
-        <div className="p-3">
-          <p className="line-clamp-1 font-medium leading-tight text-zinc-100">{show.name}</p>
-          <p className="line-clamp-1 text-sm text-zinc-500">
-            {year}
-            {show.genres?.length ? ` · ${show.genres.slice(0, 2).join(', ')}` : ''}
-          </p>
-        </div>
+        <h2 className="pt-2.5 text-xl leading-tight font-medium">{show.name}</h2>
       </Link>
-    </motion.div>
+      <div className="flex flex-wrap items-center justify-between gap-x-3">
+        <p className="text-soft tabular-nums">{show.premiered?.slice(0, 4) ?? 'Date inconnue'}</p>
+        <button
+          type="button"
+          onClick={add}
+          disabled={disabled}
+          aria-label={`${text} : ${show.name}`}
+          className={`min-h-11 font-medium ${inList ? 'text-soft' : 'underline underline-offset-[5px]'}`}
+        >
+          {text}
+        </button>
+      </div>
+    </motion.article>
   )
 }

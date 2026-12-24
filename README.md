@@ -6,8 +6,8 @@ privée), comptes provisionnés par l'administrateur — **pas d'inscription pub
 
 ## Stack
 
-- **Frontend** : React 19 + Vite (SPA), TailwindCSS v4 (thème sombre « cinéma », accent ambre),
-  Framer Motion, Phosphor Icons, police Outfit (bundlée). Build statique servi par **nginx**.
+- **Frontend** : React 19 + Vite (SPA), TailwindCSS v4 (direction artistique « Générique », cf. [docs/DESIGN.md](docs/DESIGN.md)),
+  Framer Motion, police Jost (bundlée). Build statique servi par **nginx**.
 - **Backend** : **FastAPI** (uvicorn), SQLAlchemy 2 async + asyncpg, Alembic (migrations),
   Pydantic v2. Auth **argon2** + **JWT** (cookie httpOnly pour l'app, Bearer pour l'admin),
   rate-limiting maison.
@@ -126,16 +126,16 @@ docker start watchlist-api
 ├── src/                      # SPA React
 │   ├── api/                  # store.js (fetch /api/…) + tvmaze.js
 │   ├── auth/                 # AuthProvider, LoginPage, RequireAuth, contexte
-│   ├── components/           # SearchBar, ShowCard, EpisodeGrid, ErrorBoundary, …
+│   ├── components/           # SearchBar, DiscoverCard, EpisodeGrid, ErrorBoundary, …
 │   ├── pages/                # Discover (/), WatchList (/watchlist), ShowDetail (/show/:id)
-│   └── App.jsx               # routeur + header (lazy routes)
+│   └── App.jsx               # routeur + header (pages, mémoire de défilement)
 ├── backend/
 │   ├── app/                  # main, routers/, repository/, services/, models, security, ratelimit
 │   ├── alembic/              # migrations
 │   └── tests/                # pytest (auth, rate-limit, flux données, isolation)
 ├── Dockerfile  nginx.conf    # conteneur web (build Vite → nginx + proxy /api)
 ├── docker-compose.yml        # stack prod (web + api + db)
-└── .github/workflows/        # ci.yml + deploy.yml
+└── .github/workflows/        # ci.yml
 ```
 
 ## Remarques
