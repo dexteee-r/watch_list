@@ -11,6 +11,7 @@ export const STATUS_FILTERS = [
   ['watching', 'En cours'],
   ['plan_to_watch', 'À voir'],
   ['completed', 'Terminées'],
+  ['rewatch', 'À revoir'], // une marque, pas un statut : la série reste aussi « Terminée »
   ['dropped', 'Abandonnées'],
   ['all', 'Toutes'],
 ]
@@ -162,6 +163,17 @@ export function genreList(genres) {
 export function episodeLabel(season, episode) {
   return season == null ? 'Tout est vu' : `Saison\u00a0${season}, épisode\u00a0${episode}`
 }
+
+// Ce qu'il y a à faire ensuite : l'épisode suivant, sinon « À revoir », sinon plus rien.
+export function nextLabel(season, episode, rewatch) {
+  return season == null && rewatch ? 'À revoir' : episodeLabel(season, episode)
+}
+
+// « À revoir » se propose une fois la série derrière soi (ou pour retirer la marque).
+export const canRewatch = (show) =>
+  show.rewatch || show.status === 'completed' || show.status === 'dropped'
+
+export const rewatchAction = (show) => (show.rewatch ? 'Ne plus revoir' : 'À revoir un jour')
 
 export function countLabel(watched, total) {
   return `${watched} épisode${watched > 1 ? 's' : ''} vu${watched > 1 ? 's' : ''} sur ${total}`

@@ -19,7 +19,14 @@ import {
   setRating,
   deleteRating,
 } from '../api/store.js'
-import { STATUS_LABELS, countLabel, episodeLabel, genreList } from '../labels.js'
+import {
+  STATUS_LABELS,
+  canRewatch,
+  countLabel,
+  genreList,
+  nextLabel,
+  rewatchAction,
+} from '../labels.js'
 import { useTravel } from '../navigation.js'
 
 const NOT_SAVED = 'Modification non enregistrée. Vérifie ta connexion et réessaie.'
@@ -189,6 +196,21 @@ export default function ShowDetail() {
     })
   }
 
+  // « Pas de date » : je ne la connais pas. Le backend ne la remplira plus tout seul.
+  function handleDateUnknown(which, unknown) {
+    return attempt(async () => {
+      await updateShow(id, { [`${which}_unknown`]: unknown })
+      await refresh()
+    })
+  }
+
+  function handleRewatch() {
+    return attempt(async () => {
+      await updateShow(id, { rewatch: !localShow.rewatch })
+      await refresh()
+    })
+  }
+
   function handleRate(season, rating) {
     return attempt(async () => {
       if (rating == null) await deleteRating(id, season)
@@ -251,7 +273,7 @@ export default function ShowDetail() {
               <>
                 <div className="page">
                   {tracked && (
-                    <p className="text-lead">{episodeLabel(next?.season, next?.number)}</p>
+                    <p className="text-lead">{nextLabel(next?.season, next?.number, localShow.rewatch)}</p>
                   )}
                   <p className="tabular-nums">
                     {tracked
@@ -259,7 +281,7 @@ export default function ShowDetail() {
                       : `${episodes.length} épisodes en ${seasons.length} saison${seasons.length > 1 ? 's' : ''}`}
                   </p>
                   {tracked && <ProgressBar value={watchedSet.size} max={episodes.length} />}
-                  <div className="mt-4">
+                  <div className="mt-4 flex flex-wrap gap-2">
                     {!tracked ? (
                       <button type="button" className="btn" disabled={busy} onClick={handleAdd}>
                         Ajouter à ma liste
@@ -270,6 +292,11 @@ export default function ShowDetail() {
                           Épisode vu
                         </button>
                       )
+                    )}
+                    {tracked && canRewatch(localShow) && (
+                      <button type="button" className="btn btn-ghost" onClick={handleRewatch}>
+                        {rewatchAction(localShow)}
+                      </button>
                     )}
                   </div>
                 </div>
@@ -295,19 +322,20 @@ export default function ShowDetail() {
               ))}
             </select>
           </Field>
-          {[
-            ['started_at', 'Commencé le'],
-            ['finished_at', 'Terminé le'],
-          ].map(([field, text]) => (
-            <Field key={field} label={text}>
-              <input
-                type="date"
-                value={localShow[field]?.slice(0, 10) ?? ''}
-                onChange={(e) => handleDateChange(field, e.target.value)}
-                className="block min-h-11 bg-transparent text-lg text-ink"
-              />
-            </Field>
-          ))}
+          <DateField
+            label="Commencé le"
+            value={localShow.started_at}
+            unknown={localShow.started_unknown}
+            onChange={(value) => handleDateChange('started_at', value)}
+            onUnknown={(unknown) => handleDateUnknown('started', unknown)}
+          />
+          <DateField
+            label="Terminé le"
+            value={localShow.finished_at}
+            unknown={localShow.finished_unknown}
+            onChange={(value) => handleDateChange('finished_at', value)}
+            onUnknown={(unknown) => handleDateUnknown('finished', unknown)}
+          />
           <RemoveButton onConfirm={handleRemove} />
         </div>
       )}
@@ -341,6 +369,32 @@ function Field({ label, children }) {
       {label}
       {children}
     </label>
+  )
+}
+
+/** Une date de visionnage, que l'on peut déclarer inconnue. */
+function DateField({ label, value, unknown, onChange, onUnknown }) {
+  return (
+    <div role="group" aria-label={label} className="flex items-end gap-x-3.5">
+      {unknown ? (
+        <p className="text-[15px] text-soft">
+          {label}
+          <span className="flex min-h-11 items-center text-lg text-ink">Pas de date</span>
+        </p>
+      ) : (
+        <Field label={label}>
+          <input
+            type="date"
+            value={value?.slice(0, 10) ?? ''}
+            onChange={(e) => onChange(e.target.value)}
+            className="block min-h-11 bg-transparent text-lg text-ink"
+          />
+        </Field>
+      )}
+      <button type="button" onClick={() => onUnknown(!unknown)} className="link text-soft">
+        {unknown ? 'Mettre une date' : 'Pas de date'}
+      </button>
+    </div>
   )
 }
 

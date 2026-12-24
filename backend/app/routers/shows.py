@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..db import get_db
 from ..deps import get_current_user
-from ..models import Episode, Show, User
+from ..models import Episode, Show, User, UserShow
 from ..ratelimit import add_show_rate_limit
 from ..repository import catalog, ratings as ratings_repo, tracking
 from ..schemas import (
@@ -30,8 +30,7 @@ router = APIRouter(prefix="/shows", tags=["shows"])
 
 
 def _show_out(
-    show: Show, status_: str, added_at, watched: int = 0, started_at=None, finished_at=None,
-    next_: Episode | None = None,
+    show: Show, user_show: UserShow, watched: int = 0, next_: Episode | None = None
 ) -> ShowOut:
     return ShowOut(
         tvmaze_id=show.tvmaze_id,
@@ -39,10 +38,13 @@ def _show_out(
         poster_url=show.poster_url,
         total_seasons=show.total_seasons,
         total_episodes=show.total_episodes,
-        status=status_,
-        added_at=added_at,
-        started_at=started_at,
-        finished_at=finished_at,
+        status=user_show.status,
+        added_at=user_show.added_at,
+        started_at=user_show.started_at,
+        finished_at=user_show.finished_at,
+        started_unknown=user_show.started_unknown,
+        finished_unknown=user_show.finished_unknown,
+        rewatch=user_show.rewatch,
         watched=watched,
         next_season=next_.season if next_ else None,
         next_episode=next_.number if next_ else None,
@@ -78,8 +80,8 @@ async def list_shows(
     rows = await tracking.list_with_watched(db, user.id)
     upcoming = await tracking.next_unwatched_by_show(db, user.id)
     return [
-        _show_out(show, st, at, watched, started, finished, upcoming.get(show.id))
-        for show, st, at, started, finished, watched in rows
+        _show_out(show, user_show, watched, upcoming.get(show.id))
+        for show, user_show, watched in rows
     ]
 
 
@@ -90,10 +92,10 @@ async def get_show(
     row = await tracking.get_by_tvmaze(db, user.id, tvmaze_id)
     if row is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Série non suivie.")
-    show, st, at, started, finished = row
+    show, user_show = row
     watched = await tracking.count_watched(db, user.id, show.id)
     next_ = await tracking.find_next_unwatched(db, user.id, show.id)
-    return _show_out(show, st, at, watched, started, finished, next_)
+    return _show_out(show, user_show, watched, next_)
 
 
 @router.post(
@@ -112,16 +114,10 @@ async def add_show(
     next_ = await tracking.find_next_unwatched(db, user.id, show.id)
     if existing is not None:  # idempotent : déjà suivie
         watched = await tracking.count_watched(db, user.id, show.id)
-        return _show_out(
-            show, existing.status, existing.added_at, watched,
-            existing.started_at, existing.finished_at, next_,
-        )
+        return _show_out(show, existing, watched, next_)
     user_show = await tracking.create_user_show(db, user.id, show.id, payload.status)
     await db.commit()
-    return _show_out(
-        show, user_show.status, user_show.added_at, 0,
-        user_show.started_at, user_show.finished_at, next_,
-    )
+    return _show_out(show, user_show, 0, next_)
 
 
 @router.delete("/{tvmaze_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -135,18 +131,23 @@ async def remove_show(
     await db.commit()
 
 
+def _fill_date(user_show: UserShow, which: str) -> None:
+    """Pose la date du jour (`which` = started | finished), sauf si une date existe déjà ou
+    si l'utilisateur a dit ne pas la connaître."""
+    if getattr(user_show, f"{which}_at") is None and not getattr(user_show, f"{which}_unknown"):
+        setattr(user_show, f"{which}_at", datetime.now(timezone.utc))
+
+
 async def _apply_progress_side_effects(db: AsyncSession, user_id: int, show_id: int, user_show) -> None:
     """Après (dé)cochage : renseigne `started_at` au 1er épisode vu, et passe en
     'completed' (+ `finished_at`) quand tous les épisodes sont vus."""
-    now = datetime.now(timezone.utc)
     watched = await tracking.count_watched(db, user_id, show_id)
-    if watched > 0 and user_show.started_at is None:
-        user_show.started_at = now
+    if watched > 0:
+        _fill_date(user_show, "started")
     total = await tracking.count_episodes(db, show_id)
     if total and watched >= total and user_show.status != "completed":
         user_show.status = "completed"
-        if user_show.finished_at is None:
-            user_show.finished_at = now
+        _fill_date(user_show, "finished")
 
 
 @router.patch("/{tvmaze_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -162,26 +163,36 @@ async def update_show(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Série non suivie.")
 
     fields = payload.model_fields_set
-    now = datetime.now(timezone.utc)
 
     if "status" in fields and payload.status is not None:
         user_show.status = payload.status
         if payload.status == "completed":
             # Lien statut → épisodes : coche tout + renseigne les dates si absentes.
             await tracking.mark_all_watched(db, user.id, show.id)
-            if user_show.started_at is None:
-                user_show.started_at = now
-            if user_show.finished_at is None:
-                user_show.finished_at = now
+            _fill_date(user_show, "started")
+            _fill_date(user_show, "finished")
         else:
             # Quitter 'completed' efface la date de fin (devenue caduque).
             user_show.finished_at = None
+        if payload.status == "watching":
+            user_show.rewatch = False  # on la regarde : elle n'est plus « à revoir »
+
+    if payload.rewatch is not None:
+        user_show.rewatch = payload.rewatch
 
     # Édition manuelle des dates (prioritaire sur l'auto si fournie dans la même requête).
-    if "started_at" in fields:
-        user_show.started_at = payload.started_at
-    if "finished_at" in fields:
-        user_show.finished_at = payload.finished_at
+    # « Pas de date » et une date s'excluent : la dernière information donnée l'emporte.
+    for which in ("started", "finished"):
+        unknown = getattr(payload, f"{which}_unknown")
+        if unknown is not None:
+            setattr(user_show, f"{which}_unknown", unknown)
+            if unknown:
+                setattr(user_show, f"{which}_at", None)
+        if f"{which}_at" in fields:
+            value = getattr(payload, f"{which}_at")
+            setattr(user_show, f"{which}_at", value)
+            if value is not None:
+                setattr(user_show, f"{which}_unknown", False)
 
     await db.commit()
 

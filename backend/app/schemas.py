@@ -106,6 +106,9 @@ class ShowOut(BaseModel):
     added_at: datetime
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    started_unknown: bool = False
+    finished_unknown: bool = False
+    rewatch: bool = False
     watched: int = 0
     # Prochain épisode non vu (null si tout est vu).
     next_season: int | None = None
@@ -123,14 +126,19 @@ class AddShowRequest(BaseModel):
 
 
 class ShowUpdate(BaseModel):
-    """Mise à jour partielle d'une série suivie : statut et/ou dates de visionnage.
+    """Mise à jour partielle d'une série suivie : statut, dates, « à revoir ».
 
     Les champs absents ne sont pas touchés ; un champ date envoyé à `null` l'efface.
+    `*_unknown` à true efface la date et empêche son remplissage automatique ; envoyer
+    une date l'annule.
     """
 
     status: str | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    started_unknown: bool | None = None
+    finished_unknown: bool | None = None
+    rewatch: bool | None = None
 
     @field_validator("status")
     @classmethod

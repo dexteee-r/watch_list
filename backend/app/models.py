@@ -151,6 +151,12 @@ class UserShow(Base):
     # fin = passage en 'completed'. NULL tant que non atteint.
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # « Pas de date » : l'utilisateur ne la connaît pas. Une date vide sera remplie
+    # automatiquement ; une date déclarée inconnue, jamais.
+    started_unknown: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    finished_unknown: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    # « À revoir » : s'ajoute au statut (une série terminée le reste), sans le remplacer.
+    rewatch: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     added_at: Mapped[datetime] = _created_at()
     updated_at: Mapped[datetime] = _updated_at()
 

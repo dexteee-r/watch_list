@@ -5,8 +5,8 @@ import Loading from '../components/Loading.jsx'
 import Notice from '../components/Notice.jsx'
 import Poster from '../components/Poster.jsx'
 import ProgressBar from '../components/ProgressBar.jsx'
-import { getShowsWithProgress, watchNext } from '../api/store.js'
-import { STATUS_FILTERS, countLabel, episodeLabel } from '../labels.js'
+import { getShowsWithProgress, updateShow, watchNext } from '../api/store.js'
+import { STATUS_FILTERS, canRewatch, countLabel, nextLabel, rewatchAction } from '../labels.js'
 import { rise } from '../motion.js'
 import { isPlainClick, useTravel } from '../navigation.js'
 import { useSessionState } from '../session.js'
@@ -14,6 +14,9 @@ import { useSessionState } from '../session.js'
 // Délai avant qu'un titre survolé prenne l'écran : traverser la liste en diagonale pour
 // atteindre un bouton ne doit pas changer de série en route.
 const HOVER_INTENT_MS = 90
+
+const matches = (show, filter) =>
+  filter === 'all' || (filter === 'rewatch' ? show.rewatch : show.status === filter)
 
 export default function WatchList() {
   const [shows, setShows] = useSessionState('list:shows', null)
@@ -36,16 +39,15 @@ export default function WatchList() {
   }, [setShows])
 
   const counts = useMemo(() => {
-    const c = { all: shows?.length ?? 0 }
-    for (const s of shows ?? []) c[s.status] = (c[s.status] ?? 0) + 1
-    return c
+    const count = ([key]) => [key, (shows ?? []).filter((s) => matches(s, key)).length]
+    return Object.fromEntries(STATUS_FILTERS.map(count))
   }, [shows])
 
   const filter = chosenFilter ?? (counts.watching ? 'watching' : 'all')
   const visible = useMemo(
     () =>
       (shows ?? []).filter(
-        (s) => filter === 'all' || s.status === filter || justDone.has(s.tvmaze_id),
+        (s) => matches(s, filter) || justDone.has(s.tvmaze_id),
       ),
     [shows, filter, justDone],
   )
@@ -89,6 +91,16 @@ export default function WatchList() {
     }
   }
 
+  async function handleRewatch({ tvmaze_id: id, rewatch }) {
+    setError(null)
+    try {
+      await updateShow(id, { rewatch: !rewatch })
+      setShows((prev) => prev.map((s) => (s.tvmaze_id === id ? { ...s, rewatch: !rewatch } : s)))
+    } catch {
+      setError('Modification non enregistrée. Réessaie.')
+    }
+  }
+
   if (!shows) {
     return (
       <div className="gutter py-4">
@@ -125,7 +137,7 @@ export default function WatchList() {
                 key === filter ? 'text-ink underline' : 'text-soft'
               }`}
             >
-              {text} <span className="tabular-nums">{counts[key] ?? 0}</span>
+              {text} <span className="tabular-nums">{counts[key]}</span>
             </button>
           ))}
         </div>
@@ -148,7 +160,14 @@ export default function WatchList() {
         )}
       </div>
 
-      {open && <Screen show={open} error={error} onWatchNext={handleWatchNext} />}
+      {open && (
+        <Screen
+          show={open}
+          error={error}
+          onWatchNext={handleWatchNext}
+          onRewatch={handleRewatch}
+        />
+      )}
     </div>
   )
 }
@@ -193,7 +212,7 @@ function ShowTitle({ show, rank, open, onOpen }) {
 }
 
 /** L'unique affiche de la page, avec l'épisode à suivre. */
-function Screen({ show, error, onWatchNext }) {
+function Screen({ show, error, onWatchNext, onRewatch }) {
   const { openShow } = useTravel()
   const id = show.tvmaze_id
 
@@ -220,7 +239,7 @@ function Screen({ show, error, onWatchNext }) {
       </div>
 
       <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-ground/95 from-45% to-transparent px-4 pt-24 pb-5 md:px-[26px] md:pt-28 md:pb-7">
-        <p className="text-lead">{episodeLabel(show.next_season, show.next_episode)}</p>
+        <p className="text-lead">{nextLabel(show.next_season, show.next_episode, show.rewatch)}</p>
         <p className="tabular-nums">{countLabel(show.watched, show.total_episodes ?? 0)}</p>
         <ProgressBar value={show.watched} max={show.total_episodes} />
         <Notice className="mt-3">{error}</Notice>
@@ -228,6 +247,11 @@ function Screen({ show, error, onWatchNext }) {
           {show.next_season != null && (
             <button type="button" className="btn" onClick={() => onWatchNext(id)}>
               Épisode vu
+            </button>
+          )}
+          {canRewatch(show) && (
+            <button type="button" className="btn btn-ghost" onClick={() => onRewatch(show)}>
+              {rewatchAction(show)}
             </button>
           )}
           <button

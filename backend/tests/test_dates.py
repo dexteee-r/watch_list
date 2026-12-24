@@ -68,3 +68,63 @@ async def test_manual_date_edit_and_clear(client, make_user, monkeypatch):
     # effacer (null)
     await client.patch("/api/shows/999", json={"started_at": None}, headers=h)
     assert (await _show(client, h))["started_at"] is None
+
+
+# --- « Pas de date » ---
+
+
+async def _patch(client, h, **body):
+    r = await client.patch("/api/shows/999", json=body, headers=h)
+    assert r.status_code == 204, r.text
+
+
+async def _dates(client, h):
+    s = await _show(client, h)
+    return (
+        s["started_at"] is not None, s["started_unknown"],
+        s["finished_at"] is not None, s["finished_unknown"],
+    )
+
+
+async def test_unknown_dates_are_never_filled(client, make_user, monkeypatch):
+    h = await _setup(client, make_user, monkeypatch, "u1@example.com")
+    assert await _dates(client, h) == (False, False, False, False)
+    await _patch(client, h, started_unknown=True, finished_unknown=True)
+    # Ni par les épisodes…
+    for season in (1, 2):
+        await client.post("/api/shows/999/progress", json={"season": season, "episode": 1}, headers=h)
+    assert (await _show(client, h))["status"] == "completed"
+    assert await _dates(client, h) == (False, True, False, True)
+    # … ni par le statut.
+    await _patch(client, h, status="watching")
+    await _patch(client, h, status="completed")
+    assert await _dates(client, h) == (False, True, False, True)
+    # Visible aussi dans la liste.
+    listed = (await client.get("/api/shows", headers=h)).json()[0]
+    assert listed["started_unknown"] and listed["finished_unknown"]
+
+
+async def test_only_start_or_only_end_unknown(client, make_user, monkeypatch):
+    h = await _setup(client, make_user, monkeypatch, "u2@example.com")
+    await _patch(client, h, started_unknown=True)
+    await _patch(client, h, status="completed")
+    assert await _dates(client, h) == (False, True, True, False)
+
+    # Déclarer la fin inconnue efface la date déjà posée, sans toucher au début.
+    await _patch(client, h, started_at="2020-03-15T00:00:00Z")
+    await _patch(client, h, finished_unknown=True)
+    assert await _dates(client, h) == (True, False, False, True)
+
+
+async def test_date_and_unknown_exclude_each_other(client, make_user, monkeypatch):
+    h = await _setup(client, make_user, monkeypatch, "u3@example.com")
+    await _patch(client, h, started_unknown=True)
+    await _patch(client, h, started_at="2020-03-15T00:00:00Z")  # finalement je la connais
+    assert await _dates(client, h) == (True, False, False, False)
+    # Même requête : statut terminé + fin inconnue.
+    await _patch(client, h, status="completed", finished_unknown=True)
+    assert await _dates(client, h) == (True, False, False, True)
+    # Revenir en arrière : de nouveau remplie automatiquement.
+    await _patch(client, h, finished_unknown=False)
+    await _patch(client, h, status="completed")
+    assert await _dates(client, h) == (True, False, True, False)

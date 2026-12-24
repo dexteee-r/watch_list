@@ -11,16 +11,10 @@ from ..models import Episode, EpisodeWatch, Show, UserShow
 
 
 async def list_with_watched(db: AsyncSession, user_id: int) -> list[tuple]:
-    """(Show, status, added_at, started_at, finished_at, watched_count) par série suivie.
+    """(Show, UserShow, nombre d'épisodes vus) par série suivie.
     2 requêtes, pas de N+1."""
     shows_stmt = (
-        select(
-            Show,
-            UserShow.status,
-            UserShow.added_at,
-            UserShow.started_at,
-            UserShow.finished_at,
-        )
+        select(Show, UserShow)
         .join(UserShow, UserShow.show_id == Show.id)
         .where(UserShow.user_id == user_id)
         .order_by(UserShow.added_at.desc())
@@ -35,22 +29,13 @@ async def list_with_watched(db: AsyncSession, user_id: int) -> list[tuple]:
     )
     counts = dict((await db.execute(counts_stmt)).all())
 
-    return [
-        (show, status, added_at, started_at, finished_at, counts.get(show.id, 0))
-        for show, status, added_at, started_at, finished_at in rows
-    ]
+    return [(show, user_show, counts.get(show.id, 0)) for show, user_show in rows]
 
 
 async def get_by_tvmaze(db: AsyncSession, user_id: int, tvmaze_id: int):
-    """Row (Show, status, added_at, started_at, finished_at) de la série suivie, ou None."""
+    """Row (Show, UserShow) de la série suivie, ou None."""
     stmt = (
-        select(
-            Show,
-            UserShow.status,
-            UserShow.added_at,
-            UserShow.started_at,
-            UserShow.finished_at,
-        )
+        select(Show, UserShow)
         .join(UserShow, UserShow.show_id == Show.id)
         .where(UserShow.user_id == user_id, Show.tvmaze_id == tvmaze_id)
     )
