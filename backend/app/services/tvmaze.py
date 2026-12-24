@@ -100,3 +100,11 @@ def build_catalog_rows(shows: list[dict], refreshed_at: datetime) -> list[dict]:
         for s in shows
         if s.get("name") and (s.get("image") or {}).get("medium")
     ]
+
+
+async def fetch_updates() -> dict[int, int]:
+    """{id de série: horodatage de sa dernière modification sur TVmaze}, pour toutes les séries."""
+    async with httpx.AsyncClient(timeout=30) as client:
+        resp = await client.get(f"{_BASE}/updates/shows")
+        resp.raise_for_status()
+    return {int(show_id): stamp for show_id, stamp in resp.json().items()}

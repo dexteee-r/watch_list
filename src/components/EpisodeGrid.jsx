@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { dayLabel } from '../labels.js'
 
 const RATING_VALUES = Array.from({ length: 10 }, (_, i) => i + 1)
 const keyOf = (season, number) => `${season}-${number}`
@@ -27,6 +28,7 @@ export default function EpisodeGrid({
   seasons,
   watchedSet,
   next,
+  isOut,
   onToggle,
   onToggleSeason,
   disabled = false,
@@ -138,7 +140,9 @@ export default function EpisodeGrid({
       {seasons.map(([season, eps]) => {
         const shown = eps.map((e, i) => isShown(season, e.number, i))
         const count = shown.filter(Boolean).length
-        const all = count === eps.length
+        // « Tout vu » ne porte que sur les épisodes déjà sortis.
+        const out = eps.filter(isOut)
+        const all = out.length > 0 && eps.every((e, i) => shown[i] || !isOut(e))
         return (
           <section
             key={season}
@@ -161,6 +165,7 @@ export default function EpisodeGrid({
               style={{ maxWidth: `${eps.length * 130}px` }}
             >
               {eps.map((ep, index) => {
+                const upcoming = isOut(ep) ? '' : `, sort le ${dayLabel(ep.airdate)}`
                 const isNext = next?.season === season && next.number === ep.number
                 return (
                   <button
@@ -176,13 +181,13 @@ export default function EpisodeGrid({
                         onToggle(season, ep.number, shown[index]),
                       )
                     }}
-                    title={`${ep.number}. ${ep.name ?? ''}`.trim()}
-                    aria-label={`Épisode ${ep.number}${ep.name ? `, ${ep.name}` : ''}`}
+                    title={`${ep.number}. ${ep.name ?? ''}`.trim() + upcoming}
+                    aria-label={`Épisode ${ep.number}${ep.name ? `, ${ep.name}` : ''}${upcoming}`}
                     aria-pressed={shown[index]}
                     style={{ '--i': wave === season ? index : 0 }}
                     className={`episode h-12 text-center text-base font-medium tabular-nums md:h-16 ${
                       isNext && !shown[index] ? 'inset-ring-2 inset-ring-ink' : ''
-                    }`}
+                    } ${upcoming ? 'episode-upcoming' : ''}`}
                   >
                     <span>{ep.number}</span>
                   </button>
@@ -199,14 +204,16 @@ export default function EpisodeGrid({
                 />
                 <button
                   type="button"
+                  disabled={out.length === 0}
                   onClick={() => {
                     setWave(season)
-                    commit(season, eps, !all, () => onToggleSeason(season, eps, !all))
+                    const targets = all ? eps : out
+                    commit(season, targets, !all, () => onToggleSeason(season, targets, !all))
                   }}
                   aria-label={
                     all ? `Décocher toute la saison ${season}` : `Saison ${season} : tout vu`
                   }
-                  className="link text-right"
+                  className="link text-right disabled:invisible"
                 >
                   {all ? 'Annuler' : 'Tout vu'}
                 </button>

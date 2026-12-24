@@ -101,7 +101,7 @@ class ShowOut(BaseModel):
     name: str
     poster_url: str | None = None
     total_seasons: int | None = None
-    total_episodes: int | None = None
+    total_episodes: int = 0  # épisodes déjà sortis
     status: str
     added_at: datetime
     started_at: datetime | None = None
@@ -110,9 +110,10 @@ class ShowOut(BaseModel):
     finished_unknown: bool = False
     rewatch: bool = False
     watched: int = 0
-    # Prochain épisode non vu (null si tout est vu).
+    # Prochain épisode sorti et non vu (null si tout est vu).
     next_season: int | None = None
     next_episode: int | None = None
+    next_airdate: date | None = None  # diffusion du prochain épisode à venir, si annoncée
 
 
 class AddShowRequest(BaseModel):
@@ -161,11 +162,13 @@ class QuickWatchOut(BaseModel):
 
     watched: int
     total: int
+    status: str  # peut être passé à « completed »
     season: int | None = None
     episode: int | None = None
     # Épisode à suivre APRÈS ce marquage (null si tout est vu).
     next_season: int | None = None
     next_episode: int | None = None
+    next_airdate: date | None = None
 
 
 class RatingItem(BaseModel):

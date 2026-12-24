@@ -3,7 +3,7 @@
 Le client (front) manipule les séries par leur `tvmaze_id` ; l'API mappe en interne
 vers l'id du catalogue. Tout est scopé à l'utilisateur courant (isolation des données).
 """
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -24,20 +24,28 @@ from ..schemas import (
     ShowOut,
     ShowUpdate,
 )
-from ..services import tvmaze
+from ..services import catalog_sync, tvmaze
 
 router = APIRouter(prefix="/shows", tags=["shows"])
 
+# Délai minimal entre deux relectures d'une même série déclenchées par un épisode inconnu.
+REFRESH_DELAY = timedelta(minutes=10)
+
 
 def _show_out(
-    show: Show, user_show: UserShow, watched: int = 0, next_: Episode | None = None
+    show: Show,
+    user_show: UserShow,
+    watched: int = 0,
+    next_: Episode | None = None,
+    schedule: tuple[int, date | None] = (0, None),
 ) -> ShowOut:
+    out, upcoming = schedule
     return ShowOut(
         tvmaze_id=show.tvmaze_id,
         name=show.name,
         poster_url=show.poster_url,
         total_seasons=show.total_seasons,
-        total_episodes=show.total_episodes,
+        total_episodes=max(out, watched),  # un épisode a pu être coché avant sa sortie
         status=user_show.status,
         added_at=user_show.added_at,
         started_at=user_show.started_at,
@@ -48,7 +56,12 @@ def _show_out(
         watched=watched,
         next_season=next_.season if next_ else None,
         next_episode=next_.number if next_ else None,
+        next_airdate=upcoming,
     )
+
+
+async def _schedule(db: AsyncSession, user_id: int, show_id: int) -> tuple[int, date | None]:
+    return (await tracking.schedule(db, user_id, show_id)).get(show_id, (0, None))
 
 
 async def _ensure_catalog(db: AsyncSession, tvmaze_id: int) -> Show:
@@ -79,8 +92,11 @@ async def list_shows(
 ) -> list[ShowOut]:
     rows = await tracking.list_with_watched(db, user.id)
     upcoming = await tracking.next_unwatched_by_show(db, user.id)
+    schedules = await tracking.schedule(db, user.id)
     return [
-        _show_out(show, user_show, watched, upcoming.get(show.id))
+        _show_out(
+            show, user_show, watched, upcoming.get(show.id), schedules.get(show.id, (0, None))
+        )
         for show, user_show, watched in rows
     ]
 
@@ -95,7 +111,7 @@ async def get_show(
     show, user_show = row
     watched = await tracking.count_watched(db, user.id, show.id)
     next_ = await tracking.find_next_unwatched(db, user.id, show.id)
-    return _show_out(show, user_show, watched, next_)
+    return _show_out(show, user_show, watched, next_, await _schedule(db, user.id, show.id))
 
 
 @router.post(
@@ -114,10 +130,10 @@ async def add_show(
     next_ = await tracking.find_next_unwatched(db, user.id, show.id)
     if existing is not None:  # idempotent : déjà suivie
         watched = await tracking.count_watched(db, user.id, show.id)
-        return _show_out(show, existing, watched, next_)
+        return _show_out(show, existing, watched, next_, await _schedule(db, user.id, show.id))
     user_show = await tracking.create_user_show(db, user.id, show.id, payload.status)
     await db.commit()
-    return _show_out(show, user_show, 0, next_)
+    return _show_out(show, user_show, 0, next_, await _schedule(db, user.id, show.id))
 
 
 @router.delete("/{tvmaze_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -218,6 +234,13 @@ async def mark_watched(
     if show is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Série non suivie.")
     episode = await tracking.find_episode(db, show.id, payload.season, payload.episode)
+    if episode is None and datetime.now(timezone.utc) - show.updated_at > REFRESH_DELAY:
+        # Épisode tout neuf : la fiche le connaît (elle lit TVmaze), pas encore le catalogue.
+        try:
+            await catalog_sync.refresh_show(db, show)
+        except httpx.HTTPError:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, "TVmaze est injoignable, réessaie.")
+        episode = await tracking.find_episode(db, show.id, payload.season, payload.episode)
     if episode is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Épisode inconnu pour cette série.")
     await tracking.mark_watched(db, user.id, episode.id)
@@ -243,15 +266,17 @@ async def watch_next(
         await _apply_progress_side_effects(db, user.id, show.id, user_show)
         await db.commit()
     watched = await tracking.count_watched(db, user.id, show.id)
-    total = await tracking.count_episodes(db, show.id)
+    out, upcoming = await _schedule(db, user.id, show.id)
     next_ = await tracking.find_next_unwatched(db, user.id, show.id)
     return QuickWatchOut(
         watched=watched,
-        total=total,
+        total=max(out, watched),
+        status=user_show.status,
         season=episode.season if episode else None,
         episode=episode.number if episode else None,
         next_season=next_.season if next_ else None,
         next_episode=next_.number if next_ else None,
+        next_airdate=upcoming,
     )
 
 

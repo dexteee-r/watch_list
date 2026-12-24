@@ -50,10 +50,14 @@ function groupBySeason(episodes) {
     .sort((a, b) => a[0] - b[0])
 }
 
-// Prochain épisode = premier non vu dans l'ordre (même règle que le backend).
+// Déjà diffusé ? Sans date connue, on le suppose sorti (même règle que le backend).
+const TODAY = new Date().toISOString().slice(0, 10)
+const isOut = (ep) => !ep.airdate || ep.airdate <= TODAY
+
+// Prochain épisode = premier sorti et non vu dans l'ordre (même règle que le backend).
 function firstUnwatched(seasons, watchedSet) {
   for (const [season, eps] of seasons) {
-    const ep = eps.find((e) => !watchedSet.has(`${season}-${e.number}`))
+    const ep = eps.find((e) => isOut(e) && !watchedSet.has(`${season}-${e.number}`))
     if (ep) return { season, number: ep.number }
   }
   return null
@@ -105,6 +109,11 @@ export default function ShowDetail() {
   const seasons = useMemo(() => groupBySeason(episodes), [episodes])
 
   const next = firstUnwatched(seasons, watchedSet)
+  const outCount = Math.max(episodes.filter(isOut).length, watchedSet.size)
+  const nextAirdate = episodes
+    .filter((e) => !isOut(e))
+    .map((e) => e.airdate)
+    .sort()[0]
 
   // Reporte à l'écran des épisodes que l'API vient d'enregistrer. On part de l'état
   // courant (`prev`) et non du `watchedSet` lu au moment du clic : plusieurs actions
@@ -180,9 +189,12 @@ export default function ShowDetail() {
   function handleStatusChange(status) {
     return attempt(async () => {
       await setStatus(id, status)
-      // « Terminé » coche tous les épisodes côté backend → on le reflète à l'écran.
+      // « Terminé » coche tous les épisodes sortis côté backend → on le reflète à l'écran.
       if (status === 'completed') {
-        setWatchedSet(new Set(episodes.map((e) => `${e.season}-${e.number}`)))
+        applyWatched(
+          episodes.filter(isOut).map((e) => `${e.season}-${e.number}`),
+          true,
+        )
       }
       await refresh()
     })
@@ -273,14 +285,21 @@ export default function ShowDetail() {
               <>
                 <div className="page">
                   {tracked && (
-                    <p className="text-lead">{nextLabel(next?.season, next?.number, localShow.rewatch)}</p>
+                    <p className="text-lead">
+                      {nextLabel({
+                        next_season: next?.season,
+                        next_episode: next?.number,
+                        next_airdate: nextAirdate,
+                        rewatch: localShow.rewatch,
+                      })}
+                    </p>
                   )}
                   <p className="tabular-nums">
                     {tracked
-                      ? countLabel(watchedSet.size, episodes.length)
+                      ? countLabel(watchedSet.size, outCount)
                       : `${episodes.length} épisodes en ${seasons.length} saison${seasons.length > 1 ? 's' : ''}`}
                   </p>
-                  {tracked && <ProgressBar value={watchedSet.size} max={episodes.length} />}
+                  {tracked && <ProgressBar value={watchedSet.size} max={outCount} />}
                   <div className="mt-4 flex flex-wrap gap-2">
                     {!tracked ? (
                       <button type="button" className="btn" disabled={busy} onClick={handleAdd}>
@@ -346,6 +365,7 @@ export default function ShowDetail() {
             seasons={seasons}
             watchedSet={watchedSet}
             next={tracked ? next : null}
+            isOut={isOut}
             onToggle={handleToggle}
             onToggleSeason={handleToggleSeason}
             disabled={!tracked}

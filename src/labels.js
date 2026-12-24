@@ -159,14 +159,20 @@ export function genreList(genres) {
   return (genres ?? []).map((g) => label(GENRES, g)).join(', ')
 }
 
-// « Saison 2, épisode 4 », avec des espaces insécables entre le mot et son nombre.
-export function episodeLabel(season, episode) {
-  return season == null ? 'Tout est vu' : `Saison\u00a0${season}, épisode\u00a0${episode}`
-}
+const DAY = new Intl.DateTimeFormat('fr-FR', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'UTC',
+})
+export const dayLabel = (isoDate) => DAY.format(new Date(isoDate))
 
-// Ce qu'il y a à faire ensuite : l'épisode suivant, sinon « À revoir », sinon plus rien.
-export function nextLabel(season, episode, rewatch) {
-  return season == null && rewatch ? 'À revoir' : episodeLabel(season, episode)
+// Ce qu'il y a à faire ensuite : l'épisode suivant, sinon revoir, attendre la suite, ou rien.
+export function nextLabel({ next_season, next_episode, next_airdate, rewatch }) {
+  if (next_season != null) return `Saison\u00a0${next_season}, épisode\u00a0${next_episode}`
+  if (rewatch) return 'À revoir'
+  if (next_airdate) return `Suite le ${dayLabel(next_airdate)}`
+  return 'Tout est vu'
 }
 
 // « À revoir » se propose une fois la série derrière soi (ou pour retirer la marque).

@@ -68,8 +68,7 @@ export default function WatchList() {
     setError(null)
     try {
       const res = await watchNext(id)
-      const done = res.watched >= res.total
-      if (done) setJustDone((prev) => new Set(prev).add(id))
+      if (res.status === 'completed') setJustDone((prev) => new Set(prev).add(id))
       setShows((prev) =>
         prev.map((s) =>
           s.tvmaze_id === id
@@ -78,8 +77,8 @@ export default function WatchList() {
                 watched: res.watched,
                 next_season: res.next_season,
                 next_episode: res.next_episode,
-                // Dernier épisode coché : le backend a terminé la série.
-                status: done ? 'completed' : s.status,
+                next_airdate: res.next_airdate,
+                status: res.status, // dernier épisode coché : le backend a terminé la série
               }
             : s,
         ),
@@ -239,8 +238,8 @@ function Screen({ show, error, onWatchNext, onRewatch }) {
       </div>
 
       <div className="absolute inset-x-0 bottom-0 bg-linear-to-t from-ground/95 from-45% to-transparent px-4 pt-24 pb-5 md:px-[26px] md:pt-28 md:pb-7">
-        <p className="text-lead">{nextLabel(show.next_season, show.next_episode, show.rewatch)}</p>
-        <p className="tabular-nums">{countLabel(show.watched, show.total_episodes ?? 0)}</p>
+        <p className="text-lead">{nextLabel(show)}</p>
+        <p className="tabular-nums">{countLabel(show.watched, show.total_episodes)}</p>
         <ProgressBar value={show.watched} max={show.total_episodes} />
         <Notice className="mt-3">{error}</Notice>
         <div className="mt-4 flex flex-wrap gap-2">
