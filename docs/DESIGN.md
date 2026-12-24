@@ -47,7 +47,7 @@ fréquente, plus son animation est courte.
 |---|---|---|
 | Shared element transition | l'affiche va de la liste à la fiche, et revient | `navigation.js`, View Transitions |
 | Wipe (volet, `clip-path`) | changement d'affiche, première affiche de la connexion | `.wipe` |
-| Bobine (les affiches défilent) | connexion, une toutes les 4,5 s | `PosterReel.jsx` |
+| Bobine (les affiches défilent) | connexion, une toutes les 3 s | `PosterReel.jsx` |
 | Line reveal (ligne qui se lève) | titre de la fiche, connexion | `.rise-line` |
 | Stagger (cascade) | entrée des listes, plafonnée à 10 éléments | `rise` dans `motion.js` |
 | Vague | « Tout vu » remplit la saison case par case | `.episode`, `--i` |

@@ -14,7 +14,7 @@ const POSTERS = [
   '504/1260189', // The Wire
 ].map((path) => `https://static.tvmaze.com/uploads/images/original_untouched/${path}.jpg`)
 
-const HOLD_MS = 4500
+const HOLD_MS = 3000
 
 const shuffled = (list) =>
   list
